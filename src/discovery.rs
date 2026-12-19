@@ -51,22 +51,19 @@ impl std::error::Error for DiscoveryError {
 ///
 /// Returns an error if the root cannot be resolved, traversal fails, or an eligible path is not UTF-8.
 pub fn discover_source(root: &Path) -> Result<DiscoveredSource, DiscoveryError> {
+    scan_source(root).map(|(source, _)| source)
+}
+
+pub(crate) fn scan_source(root: &Path) -> Result<(DiscoveredSource, OwnedFd), DiscoveryError> {
     let root = root
         .canonicalize()
         .map_err(|source| DiscoveryError::Io {
             path: root.to_owned(),
             source,
         })?;
-    let root_fd: OwnedFd = openat2(
-        CWD,
-        &root,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    )
-    .map_err(|source| DiscoveryError::Io {
+    let root_fd = open_source_root(&root).map_err(|source| DiscoveryError::Io {
         path: root.to_owned(),
-        source: source.into(),
+        source,
     })?;
     let mut directories = vec![PathBuf::new()];
     let mut relative_paths = Vec::new();
@@ -89,10 +86,23 @@ pub fn discover_source(root: &Path) -> Result<DiscoveredSource, DiscoveryError> 
     }
 
     relative_paths.sort_unstable();
-    Ok(DiscoveredSource {
+    Ok((
+        DiscoveredSource {
+            root,
+            relative_paths,
+        },
+        root_fd,
+    ))
+}
+
+pub(crate) fn open_source_root(root: &Path) -> io::Result<OwnedFd> {
+    Ok(openat2(
+        CWD,
         root,
-        relative_paths,
-    })
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?)
 }
 
 /// Resolve every component against the pinned root without following symlinks.

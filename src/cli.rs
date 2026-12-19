@@ -3,18 +3,20 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use hrr::discover_source;
+use hrr::{IngestError, IngestReport, ingest};
 
 #[derive(Parser)]
 #[command(about = "Retrieve passages from local documentation.")]
 struct Cli {
+    #[arg(long, default_value = ".hrr", global = true)]
+    data_dir: PathBuf,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Scan a source directory for Markdown and plain text.
+    /// Import Markdown and plain text from a source directory.
     Ingest {
         root: PathBuf,
         #[arg(long, value_parser = nonblank_id)]
@@ -25,40 +27,56 @@ enum Command {
 }
 
 pub(crate) fn run() -> ExitCode {
+    let cli = Cli::parse();
     let Command::Ingest {
         root,
         tenant,
         source,
-    } = Cli::parse().command;
-    let discovered = match discover_source(&root) {
-        Ok(discovered) => discovered,
+    } = cli.command;
+    let report = match ingest(&root, &tenant, &source, &cli.data_dir) {
+        Ok(report) => report,
         Err(error) => {
             eprintln!("hrr: {error}");
-            return ExitCode::FAILURE;
+            return if matches!(error, IngestError::InvalidInput(_)) {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            };
         }
     };
 
-    let mut output = io::stdout().lock();
-    let report = writeln!(
-        output,
-        "Discovered {} files for tenant {tenant:?}, source {source:?} in {:?}",
-        discovered
-            .relative_paths
-            .len(),
-        discovered.root
-    );
-    if let Err(error) = report.and_then(|()| {
-        for path in discovered.relative_paths {
-            writeln!(output, "{path:?}")?;
-        }
-
-        output.flush()
-    }) {
-        eprintln!("hrr: cannot write scan report: {error}");
+    if let Err(error) = write_report(&report) {
+        eprintln!("hrr: cannot write import report: {error}");
         return ExitCode::FAILURE;
     }
 
-    ExitCode::SUCCESS
+    if report
+        .failures
+        .is_empty()
+    {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(3)
+    }
+}
+
+fn write_report(report: &IngestReport) -> io::Result<()> {
+    for failure in &report.failures {
+        eprintln!("hrr: {:?}: {}", failure.relative_path, failure.error);
+    }
+
+    let mut output = io::stdout().lock();
+    writeln!(
+        output,
+        "Added {}, updated {}, unchanged {}, deleted 0, failed {}",
+        report.added,
+        report.updated,
+        report.unchanged,
+        report
+            .failures
+            .len()
+    )?;
+    output.flush()
 }
 
 fn nonblank_id(value: &str) -> Result<String, &'static str> {
