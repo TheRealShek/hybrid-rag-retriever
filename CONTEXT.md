@@ -1,0 +1,39 @@
+# Document retrieval
+
+A caller asks a question within one tenant and receives ranked passages with their sources.
+
+## Language
+
+**Tenant** is the boundary that determines which documents a search may retrieve.
+
+**Workspace** is the tenant in our reference workload. Several applications can search the same workspace when authorized.
+
+**Source** is a collection of documents managed together within one tenant. Each source can be synchronized independently.
+
+**Ingestion** adds new documents and updates existing ones. **Synchronization** also removes documents confirmed missing from a source.
+
+**Corpus** is the collection of documents available for retrieval within a given scope.
+
+**Published version** is the complete state of the corpus visible to a search. A search reads one version even if an update finishes while it runs.
+
+**Document** is a source item that can change over time. Two documents can contain identical text.
+
+**Chunk** is a passage taken from a particular document. Identical wording in two places can represent two distinct chunks.
+
+**Structure-aware chunking** uses headings, paragraphs and other document boundaries to keep related material together.
+
+**Semantic chunking** uses changes in meaning between nearby passages to choose where to split.
+
+**Context** is the document title and enclosing headings that help explain a passage in isolation.
+
+**Index text** is the text a retrieval method uses to find a chunk. It can include context alongside the original passage.
+
+**Candidate** is a chunk a retrieval method selects for possible inclusion in the final results.
+
+**Token budget** is the maximum number of tokens the caller allows for retrieved material.
+
+**Relevant evidence** is source material that helps answer a particular question. A question may require evidence from several passages.
+
+**Evidence span** is a passage marked in a specific document revision for evaluating a question. Its location stays fixed when chunk boundaries change.
+
+**Unanswerable question** is a question whose answer is absent from the searchable material in the selected workspace.

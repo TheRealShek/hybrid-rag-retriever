@@ -1,0 +1,229 @@
+# Hybrid RAG retriever
+
+Given a question, a tenant and a token budget, `hrr` returns ranked passages from that tenant’s documents. Each passage points back to its source. The caller decides how to answer the question.
+
+This is the implementation plan. See the [glossary](CONTEXT.md) for terminology. Numeric tuning defaults are starting points for experiments. Record changes alongside the baseline that motivated them.
+
+## What we want to learn
+
+Suppose someone searches for `E0382`. Someone else asks why they can’t use a value after passing it to a function. Both may need the same passage. Can we find it both ways? If combining the rankings pushes that passage out of the top five, can we explain why?
+
+We’ll spend roughly 60% of the project on retrieval and 40% on operating it reliably. A useful result is knowing which questions each method handles well, what it costs and how it fails. Hybrid search can lose a comparison.
+
+## Workload and deployment
+
+Start with a few thousand chunks from real technical documentation. Use the Rust Book, Cargo Book and Rust Reference as the reference workload. The engine accepts Markdown and plain text without relying on Rust-specific conventions.
+
+Target 100,000 chunks on one Linux machine with local storage. Stress-test at one million. These are experiment sizes, not measured capacity. At 384 dimensions, one million vectors of 32-bit floats take 1.536 GB before text, indexes, model weights or concurrent updates.
+
+A Rust library owns ingestion, search and evaluation. Build the `hrr` CLI with clap first. Add an axum HTTP service in a single process once the library works. Both interfaces use the same retrieval code.
+
+## Workspaces and sources
+
+Start with two engineering workspaces. Both contain the Rust Book. Give one the Rust Reference and the other Tokio documentation so we can test overlapping and exclusive material.
+
+Each workspace represents one tenant. The engine accepts an opaque `tenant_id` from a trusted caller. The caller checks authorization before invoking the engine. Multiple applications can use the same workspace.
+
+Use shared indexes. Every search covers exactly one tenant and optionally a subset of its sources. Apply both restrictions in each retrieval path before selecting candidates. A source filter can only narrow the tenant scope.
+
+Test that updating or deleting the Rust Book in one workspace leaves the other copy intact. Data isolation is required. Measure ranking and latency separately by growing one workspace while repeating fixed queries in the other. Shared BM25 statistics and resource contention may affect those results.
+
+## Ingestion
+
+Each source initially maps to a local directory. Identify a document by tenant, source and normalized relative path. Editing preserves identity. A rename creates a new document and leaves the old path for synchronization to remove.
+
+- `hrr ingest` adds and updates discovered documents. It leaves missing paths alone.
+- `hrr sync` also removes missing paths within that source after a complete directory scan. An incomplete scan never authorizes deletion.
+
+If a listed file fails to parse, report the failure and retain its last published version if one exists. Publish successful changes together in one atomic update. A failed file with no prior version stays out of search.
+
+Bind each source ID to its canonical root on first successful import. Reject a different root for that ID. Walk regular UTF-8 `.md` and `.txt` files recursively in relative path order, skipping symlinks and `.git`. Keep case and use slash-separated relative paths. Reject paths outside the root. Keep the data directory outside source trees. Use a separate data directory for each incompatible indexing configuration and ingest every source into it before switching.
+
+Abort publication if the root is unavailable, traversal fails or files change during a read. A complete scan can still see an empty mount. Require `sync --allow-empty` before removing the last documents from a previously populated source. Report additions, updates, unchanged files, deletions and per-file failures. A file that cannot be read or decoded retains its previous version under the same rules as a parse failure.
+
+### Processing a document
+
+1. Parse documents and split them into chunks using document structure. Keep the original text and its source location.
+2. Extract the document title and enclosing headings where available. Build index text separately for keyword and vector search so we can test context independently.
+3. Hash chunk content with BLAKE3. Compare the inputs to each indexing step with the last successful run. Reuse unchanged work.
+4. Embed changed inputs locally with BGE-small-en-v1.5. Store metadata in SQLite through rusqlite, keyword entries in Tantivy and vectors in our own exact search store.
+5. Publish the updated corpus only when all three stores agree. Searches already in progress continue to use one consistent version.
+
+Store original UTF-8 bytes and half-open byte ranges `[start, end)` for citations and labels. Use the file hash as its revision. Identify a chunk occurrence by tenant, source, relative path, revision and range. Keep generated prefixes separate from original ranges. Hash length-delimited inputs and version the parser, chunker, context policy, tokenizer and model settings so cache keys change with behavior.
+
+### Chunk boundaries
+
+Use [pulldown-cmark’s offset iterator](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/struct.Parser.html#method.into_offset_iter) for Markdown headings, paragraphs, lists and code blocks. Treat blank lines as paragraph breaks in plain text. Prefer the first level-one heading for the title, otherwise use the filename. Preserve code and punctuation in the original text.
+
+Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.from_file.html) with the model’s pinned `tokenizer.json`. Disable automatic truncation. Count each assembled input again after splitting. Use tokenizer offsets on valid UTF-8 boundaries for hard splits. Reserve at most 25% of the chunk limit for context, trimming even the nearest heading if necessary. Avoid repeating the title. Default to context in both indexes and freeze the resulting ranges for the four context experiments.
+
+Start with structure-aware chunking, a maximum of 256 tokens including the title, heading path and special tokens, and no overlap. Keep paragraphs under the same heading together while they fit. Keep a code example with its introduction when the pair fits in a fresh chunk. Split oversized prose at sentence boundaries before falling back to token boundaries.
+
+When space is tight, preserve the nearest heading first and shorten the rest of the indexed path. Keep the full path for citations.
+
+Split oversized code blocks between lines. Keep the language label on each fragment and count it toward the 256-token limit. Split a line at a token boundary only if it cannot fit in a fresh fragment after accounting for context and the label.
+
+Use fixed-size chunks as a comparison. Later, consider semantic chunking with the existing embedding model to detect topic changes. Compare retrieval quality and ingestion time against the structure-aware default before adopting it.
+
+### What counts as a change?
+
+| Input | Expected behavior |
+|---|---|
+| Same files and settings | No duplicate results, re-embedding or new searchable version |
+| Document shrinks from ten chunks to eight | The two obsolete chunks disappear when the update becomes visible |
+| Heading changes but the passage stays the same | Refresh every index input that includes the changed heading |
+| Same passage appears in two documents or tenants | Preserve both source associations and their tenant boundaries |
+| Model or chunking settings change | Recompute affected outputs and keep incompatible vectors out of the same search |
+| Ingestion crashes before publication | The previous version remains searchable after restart |
+
+Reuse embeddings only within a tenant when the complete embedding input, model revision and preprocessing settings match. Keep each occurrence linked to its own source location even when several occurrences share an embedding.
+
+### Context experiment
+
+A passage saying “the value is dropped when the last owner goes away” may never mention `Rc<T>`. If the heading names `Rc<T>`, include that heading in the index text. Return the original passage with its source. Count the prefix against the embedding model’s input limit.
+
+[Anthropic’s Contextual Retrieval](https://www.anthropic.com/research/contextual-retrieval) uses an LLM to write context for each chunk. We’ll test how far we get with titles and headings alone. Compare plain text in both indexes, context in each index separately and context in both. Keep questions, source versions and chunk boundaries fixed for this comparison.
+
+## Storage and publication
+
+Use one local data directory per indexing configuration. A small SQLite catalog records the active and previous generation IDs. Each generation is an immutable directory containing its own SQLite metadata and original text, Tantivy index, vector file and manifest. The manifest records schema and configuration versions, model identity, counts, file sizes and checksums.
+
+Store vectors as contiguous little-endian 384-element `f32` rows. SQLite maps each occurrence to its vector row and holds the tenant and source IDs. Load the rows and a compact list of eligible row references per tenant and source into memory. Fetch passage text only for selected results. Reject invalid offsets, wrong dimensions, missing references and non-finite values.
+
+### Publishing an update
+
+1. Take an exclusive writer file lock for the data directory. Reject a second writer as busy. Read the active generation and stage changes under a fresh ID. Skip publication when nothing changed.
+2. Reuse unchanged text and embeddings, including those from untouched sources and tenants. Build a complete new snapshot and rebuild Tantivy from its entries. This costs extra disk space and indexing time on each changed run. Measure both before optimizing. A model or preprocessing change that affects every vector requires a complete compatible rebuild. Abort if any required input cannot be rebuilt.
+3. Commit and close the staged databases and index. Reopen and validate checksums, counts and occurrence mappings across all stores. Flush files and directories to disk, including the [parent directory](https://man7.org/linux/man-pages/man2/fsync.2.html).
+4. Under a short exclusive publication lock, switch the active and previous IDs in one [SQLite transaction](https://www.sqlite.org/transactional.html) with [WAL and synchronous FULL](https://www.sqlite.org/pragma.html#pragma_synchronous). This commit makes the generation visible. SQLite alone cannot roll back writes to the other stores.
+5. Readers take the shared publication lock while reading the pointer and acquiring a shared generation file lock. Release the publication lock before searching. Pin the generation for the entire search or evaluation, including text lookup. Cache opened snapshots by ID and release retired handles after the last reader.
+6. Under the writer and publication locks, remove only unreferenced generation directories for which a nonblocking exclusive generation lock succeeds. Retain the active and previous versions. Retry skipped cleanup on a later writer run. Deletion removes material from search immediately on publication, while older snapshots may still contain its bytes.
+
+On restart, use only the committed active ID. Ignore abandoned staging directories. If the active snapshot fails validation, fail closed and report the damaged generation. Rebuild all sources in a separate data directory, verify the rebuilt corpus and restart with that directory before serving again. Never silently serve a previous snapshot that might contain deleted material.
+
+## Search
+
+1. Select one published corpus version and establish the tenant scope.
+2. Run BM25 through Tantivy and exact vector search independently. Each path restricts candidates to the tenant before choosing its top results. Otherwise, another tenant’s matches can crowd out every eligible result.
+3. Combine the ranked lists using reciprocal rank fusion (RRF). Each list contributes `1 / (k + rank)` for a matching chunk, starting at rank 1. A missing chunk contributes zero.
+4. Deduplicate results and fit the selected passages into the caller’s token budget. Preserve source attribution.
+5. With `--explain`, show each result’s source, rank in each list, fusion score and token count. Report time spent embedding the query, searching each index and combining results.
+
+Implement a small reference BM25 scorer to learn how term frequency, document frequency and length normalization affect ranking. Use Tantivy for the serving path.
+
+### Ranking defaults
+
+- For BM25, use Tantivy’s simple tokenizer with lowercase filtering for both text and queries. Preserve numbers, skip stemming and stop-word removal, and test how identifiers such as `Arc<T>` split. Match any distinct query term as literal text. Avoid interpreting user input as query syntax. Apply tenant and source restrictions as required [zero-score filters](https://docs.rs/tantivy/latest/tantivy/query/struct.ConstScoreQuery.html). Compare the reference scorer with [Tantivy’s BM25 implementation](https://docs.rs/tantivy/latest/src/tantivy/query/bm25.rs.html) on a small hand-calculated corpus, allowing for field length quantization.
+- For exact search, compute a dot product over L2-normalized vectors, equivalent to cosine similarity. Scan only eligible occurrences, retaining the best 50 in a bounded heap. Shared vectors keep separate occurrence IDs.
+- Take 50 candidates per method. Use equal weights and start with [RRF k = 60](https://learn.microsoft.com/en-us/azure/search/hybrid-search-ranking). Merge by occurrence ID. Order each list by descending score, then ascending source ID, relative path and byte range, including ties at the cutoff. Compare depths 10, 50 and 100 on development questions.
+- Save the ranked lists before deduplication for evaluation. For delivery, keep the highest-ranked occurrence of identical original text and attach other eligible citations. Do not merge passages merely because they overlap.
+- Walk the deduplicated list until the result limit or candidate list is exhausted. Skip whole passages that do not fit and try later ones. Count the joined original passages separated by two newlines with the pinned tokenizer, without model special tokens. Return that text and its count. Citations and transport metadata are separate. This budget estimates context size for BGE. A downstream generator must check its own tokenizer. Return an empty list when nothing fits.
+
+## Local inference
+
+Use ONNX Runtime directly through Rust’s `ort` crate. Handle tokenization, batching, tensor inputs, pooling when the model requires it and normalization in the embedding pipeline.
+
+CPU inference must work without CUDA. Support optional CUDA inference for both ingestion and queries. Expose `cpu`, `cuda` and `auto` device choices and report the device actually used. Keep exact vector search on the CPU initially.
+
+Pin the local ONNX artifact, tokenizer and [BGE-small-en-v1.5 model revision](https://huggingface.co/BAAI/bge-small-en-v1.5) by digest. Use the model card’s English retrieval instruction on queries only, including its trailing space, `Represent this sentence for searching relevant passages: `. Reject queries exceeding 512 tokens including instruction and special tokens. Use the export’s declared input names and types, attention masks and batch padding. Select the first token of the last hidden state, then L2-normalize once. Reject an unexpected output shape, zero norm or non-finite output. Verify against fixed reference texts and vectors before indexing.
+
+Default to CPU. For CUDA, check [runtime compatibility](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html), enable [registration errors](https://docs.rs/ort/latest/ort/ep/struct.ExecutionProviderDispatch.html#method.error_on_failure) and verify GPU execution with a profiled warm-up. Report actual placement, including mixed execution. Explicit `cuda` fails if acceleration is unavailable. In `auto`, warn and retry on CPU if CUDA is unavailable. Start ingestion at batch size 16. On GPU memory exhaustion halve the failed batch down to one, then fall back only in `auto`. Fail other inference errors without publishing. Never label a fallback run as a GPU benchmark.
+
+Benchmark on the development machine with an i7-12650H, 16 GB RAM and an RTX 3060 Laptop GPU with 6 GB VRAM. Verify runtime compatibility before testing CUDA. Compare cold starts, warm single-query latency, ingestion throughput, peak RAM and VRAM, numerical differences and retrieval quality. Try batches of 1, 8, 16, 32 and 64 where memory permits.
+
+## CLI and HTTP contracts
+
+Use one Rust package. Keep shared behavior and typed errors in the library, CLI and HTTP adapters in focused modules and startup in a thin binary. Apply the `rust-conventions` skill throughout. These are planned commands.
+
+```sh
+hrr ingest ./book/src --tenant rust --source book --device cpu
+hrr sync ./book/src --tenant rust --source book
+hrr search "Why did my value move?" --tenant rust --source book --mode hybrid --limit 5 --budget 1024 --explain
+hrr eval --config experiments/baseline.toml
+hrr serve --bind 127.0.0.1:8080
+```
+
+Use a common `--data-dir` (default `.hrr`) and `--config` for versioned TOML settings, including local artifact paths. Explicit flags override configuration, then built-in defaults apply. Reject unknown keys and incompatible model settings. Support `--json` for machine-readable results on stdout. Send diagnostics to stderr. Exit 0 on success, 1 on operational failure, 2 on invalid input and 3 for a completed scan with document failures.
+
+Use the CLI for writes. Serve only on loopback in the trusted local environment. Do not expose this API directly to untrusted clients. The tenant field selects scope and conveys no proof of access.
+
+| Endpoint | Contract |
+|---|---|
+| `POST /v1/search` | Accept JSON with required `tenant_id` and `query`. Optional fields are `sources`, `mode`, `limit`, `budget` and `explain`. |
+| `GET /health` | Return 200 while the process is alive. |
+| `GET /ready` | Return 200 when the active generation and configured search backends are usable, otherwise 503. |
+
+Accept `bm25`, `vector` or `hybrid` (default). Default to five results and 1,024 tokens. Require a limit from 1 to 50 and a budget from 1 to 8,192. Reject blank queries, empty tenant IDs, explicit empty source lists and bodies over 64 KiB. Omitted sources mean all sources within the tenant. Repeat `--source` on the CLI to select several. Unknown scopes produce no matches. Never widen a failed filter.
+
+Return the generation ID, mode, ordered results, joined context and token count. Each result includes original text, score, occurrence ID and citations with source, relative path, revision, heading path and byte range. Add per-method scores, ranks and stage timings on request. A successful search with no matches returns 200. Return a stable error code, safe message and request ID on failure. Use 400 for invalid fields, 413 for oversized bodies, 415 for unsupported content type, 429 for saturation, 503 for unavailable backends and 500 for unexpected failures. Never silently downgrade hybrid search to one method.
+
+### Concurrency and diagnostics
+
+Start with four in-flight searches and one inference batch per process. Reject excess requests promptly. Use bounded [blocking workers](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html) for synchronous I/O, inference and scoring. Keep permits until work actually finishes, even when clients disconnect. Stop accepting work on shutdown and join active workers. A CLI writer and the service can compete for GPU memory. Include that case in the load test.
+
+Use structured tracing for request ID, generation, stage durations, candidate counts, device fallback, failed updates and overload. Leave query text, document contents and embeddings out of logs.
+
+## Evaluation and acceptance
+
+Build `hrr eval` alongside the first keyword retriever. Use the same labeled questions and corpus revision for BM25, vector and fused runs.
+
+Start with 50 manually verified questions covering identifiers, error codes, concepts, paraphrases, comparisons, procedures, multi-passage questions and unanswerable questions. Use 35 for tuning and hold out 15 for the final check. Keep related questions in the same split. Report results by category and treat the small sample as exploratory. Report any later human-verified LLM drafts separately.
+
+Mark evidence spans in a specific document revision so the labels survive changes to chunk boundaries. Grade passages from 0 (irrelevant) through 1 (background), 2 (supporting evidence) and 3 (direct answer). Grades 2 and 3 count for Recall@5 and Hit@5. Use all four grades for nDCG@5.
+
+For each question, mark the smallest complete passages that support the answer. For Recall@5 and Hit@5, combine the source ranges of the first five results within each document revision. Count each eligible span once when those ranges cover it in full, with no gaps. Repeated results still take up ranking slots. For MRR, use the first rank at which the accumulated results complete an eligible span.
+
+Suppose a question has two eligible spans. Ranks 1 and 3 together cover the first span, rank 4 repeats it and the second span is missing. That gives a hit, recall of 1/2 and reciprocal rank of 1/3.
+
+Recompute coverage using only the text retained after deduplication and token budgeting. In the example, if the final context loses every copy of the second half of the first span, it contains no complete evidence. For questions with no answer in the workspace, return ranked matches and report them separately from answerable questions. Experiment with rejection thresholds later.
+
+| Measure | What we want to know |
+|---|---|
+| Recall@5 | What fraction of the known relevant evidence appears in the first five results? |
+| Hit@5 | How often do the first five results cover at least one eligible span in full? |
+| MRR (evidence completion) | How early do results first complete an eligible span? |
+| nDCG@5 | Do the strongest results rank first when relevance is graded? |
+| p50 and p95 latency | How long do typical and slower searches take? |
+| Index size and ingestion throughput | What does each configuration cost to build and store? |
+
+For nDCG@5, judge individual chunks against the marked spans. A chunk gets the highest grade of any span it contains in full, or zero. Use the same chunk judgments for all three methods. Compute DCG with `(2^grade - 1) / log2(rank + 1)` and divide by the ideal DCG from the five highest graded chunks in the eligible corpus. Exclude and count questions with zero ideal gain. This measures individual chunk quality. Two fragments can earn a combined hit without either earning graded credit. Report duplicate slots separately and use distinct-span recall for comparisons across chunking strategies.
+
+Use reciprocal rank zero when no eligible span is completed within the recorded candidate list. Average per question and report denominators. Keep unanswerable questions out of relevance averages and report return rates and score distributions for them.
+
+Store one question per JSONL record with ID, split, category, origin, tenant, optional sources, question, answerability and graded evidence ranges keyed by source, path and revision. Reject missing revisions, invalid ranges, repeated labels and answerable questions without eligible evidence. Keep evaluation data outside indexed roots. Verify a tiny hand-scored fixture before trusting the report.
+
+For the first keyword-only milestone, mark unavailable modes explicitly and run BM25 without loading ONNX. Once all three methods exist, a comparison requires all three to succeed. Support repeatable runs through `hrr eval --config`. Record the corpus and question set revisions, model, configuration, hardware and per-question results. Vary chunk size, overlap, context, candidate depth and fusion settings independently. Inspect individual regressions alongside aggregate scores.
+
+Verify tenant isolation with competing high-ranking passages from another tenant. Search during updates and interrupt ingestion before publication. Check that every result belongs to one complete version and that recovery preserves the last successful version. Test unchanged runs, edits and deletions against the ingestion table above.
+
+### Acceptance checks
+
+- Require zero out-of-scope results or citations, zero budget overruns and zero duplicate credit for span recall on the fixtures. Check tied scores, empty indexes, unknown scopes, long headings, Unicode boundaries and code longer than a chunk.
+- Compare exact nearest neighbors with a full sorted reference on a small corpus. Compare CPU and available CUDA outputs against the same reference vectors. Start with cosine agreement of at least 0.999 for FP32 and investigate ranking differences separately. Record unavailable hardware as untested.
+- Repeat an unchanged import and require zero embedding calls and the same generation ID. Exercise a failed file, unreadable subtree, empty source, rename, concurrent writer, disk-full error and interrupted publication. Kill the writer before and after the catalog commit. After restart, require the old or new version according to the commit, with no mixed results. Hold a reader open across cleanup.
+- Run release builds at the small and 100,000-chunk scales. Use 20 warm-up searches followed by at least 200 measured requests per mode at concurrency one and four, with and without ingestion. Repeat three times. Record startup separately, p50 and p95 end-to-end latency, errors, throughput, peak RAM and VRAM, final and peak disk use and one-file update time. Label synthetic scale data separately from relevance results.
+- Use the first repeatable measurements as the hardware baseline. Investigate a median run p95 or throughput regression over 20% under matched conditions before accepting a change. This is a review trigger. Set absolute service targets only after measuring. A one-million-chunk stress run may reach a resource limit. Record where and why it stopped.
+- Freeze tuning before the held-out run. Report per-question wins and losses against both individual methods and evidence lost during packing. No requirement forces fusion to win. A run is incomplete if required checks were skipped or unexplained failures remain.
+
+## Learning sequence
+
+Before each component, walk through a small example and discuss the main design tradeoff. Choose who writes the code at that point. For parts I write myself, the AI can offer hints and review my attempt. For parts I delegate, the AI implements the agreed behavior and explains how to verify it.
+
+| Session | Working result |
+|---|---|
+| 1 | Inspect a labeled fixture with exact source offsets and verify token limits |
+| 2 | Match a hand-scored BM25 example and produce the first keyword evaluation report |
+| 3 | Verify local embeddings and measure CPU and CUDA inference |
+| 4 | Check exact search against a full sort and compare relevance with BM25 |
+| 5 | Fusion, explanations, token budgets and the four context experiments |
+| 6 | Incremental updates, consistent publication and crash recovery tests |
+| 7 | HTTP serving, tracing and concurrent search and ingestion measurements |
+| 8 | Scale tests and optional comparisons with HNSW and GPU exact search |
+
+Apply tenant scope from the first searchable version. For each session, predict the outcome, implement the smallest working step, test failure cases and record what the measurements changed about our understanding.
+
+If time permits, use an HNSW library and compare its neighbors against exact search as well as its relevance against human labels. These answer different questions. An approximate index can miss an exact neighbor and still retrieve the evidence a user needs.
+
+## Outside the initial scope
+
+Answer generation, LLM-generated context, reranking, GraphRAG, PDF parsing, source-code-specific retrieval, per-query routing, custom GPU kernels, distributed operation, authentication infrastructure, model fine-tuning and a dashboard are out of scope.
