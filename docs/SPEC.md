@@ -205,24 +205,47 @@ Verify tenant isolation with competing high-ranking passages from another tenant
 - Use the first repeatable measurements as the hardware baseline. Investigate a median run p95 or throughput regression over 20% under matched conditions before accepting a change. This is a review trigger. Set absolute service targets only after measuring. A one-million-chunk stress run may reach a resource limit. Record where and why it stopped.
 - Freeze tuning before the held-out run. Report per-question wins and losses against both individual methods and evidence lost during packing. No requirement forces fusion to win. A run is incomplete if required checks were skipped or unexplained failures remain.
 
-## Learning sequence
+## Six-phase roadmap
 
-Before each component, walk through a small example and discuss the main design tradeoff. Choose who writes the code at that point. For parts I write myself, the AI can offer hints and review my attempt. For parts I delegate, the AI implements the agreed behavior and explains how to verify it.
+Resume at the first unchecked item. Before each phase, walk through one example, discuss the tradeoff and decide who writes each part. Check **Done** only after verifying the result against the [acceptance checks](#acceptance-checks). Optional experiments can wait.
 
-| Session | Working result |
-|---|---|
-| 1 | Inspect a labeled fixture with exact source offsets and verify token limits |
-| 2 | Match a hand-scored BM25 example and produce the first keyword evaluation report |
-| 3 | Verify local embeddings and measure CPU and CUDA inference |
-| 4 | Check exact search against a full sort and compare relevance with BM25 |
-| 5 | Fusion, explanations, token budgets and the four context experiments |
-| 6 | Incremental updates, consistent publication and crash recovery tests |
-| 7 | HTTP serving, tracing and concurrent search and ingestion measurements |
-| 8 | Scale tests and optional comparisons with HNSW and GPU exact search |
+### Phase 1. Document ingestion and chunking
 
-Apply tenant scope from the first searchable version. For each session, predict the outcome, implement the smallest working step, test failure cases and record what the measurements changed about our understanding.
+- [ ] Set up the Rust library and CLI. Import Markdown and text by workspace and source into SQLite.
+- [ ] Hash documents and chunks, apply token limits and inspect source ranges on a labeled fixture.
+- [ ] **Done** when repeated Rust Book imports produce identical chunks within budget and every citation resolves to the original text.
 
-If time permits, use an HNSW library and compare its neighbors against exact search as well as its relevance against human labels. These answer different questions. An approximate index can miss an exact neighbor and still retrieve the evidence a user needs.
+### Phase 2. Keyword search and evaluation
+
+- [ ] Implement reference BM25 and Tantivy search with mandatory tenant and optional source filters.
+- [ ] Label 50 questions, reserve 15 and implement the evaluation metrics in `hrr eval`.
+- [ ] **Done** when hand-scored fixtures match, filters exclude out-of-scope results and the development baseline reproduces without ONNX.
+
+### Phase 3. Embeddings and vector search
+
+- [ ] Run BGE locally with batching, normalization, CPU and optional CUDA. Test device fallback.
+- [ ] Persist vectors, implement scoped exact search and compare it with BM25 on the same development questions.
+- [ ] **Done** when embeddings match reference vectors within tolerance, neighbors match a full sort and benchmarks identify the hardware actually used.
+
+### Phase 4. Hybrid retrieval
+
+- [ ] Fuse rankings, break ties deterministically, deduplicate, enforce the token budget and explain results.
+- [ ] Compare chunk sizes, overlap, context, candidate depth and fusion settings. Optionally test semantic splitting and rejection thresholds.
+- [ ] **Done** when the frozen configuration passes budget and citation checks and the held-out report compares all three methods before and after packing.
+
+### Phase 5. Updates and recovery
+
+- [ ] Implement incremental ingestion, tenant-local embedding reuse and safe deletion during sync.
+- [ ] Publish immutable generations and test concurrent readers, cleanup, failed writes and restart recovery.
+- [ ] **Done** when unchanged imports embed nothing, interrupted updates preserve a complete version and changes stay within the intended workspace and source.
+
+### Phase 6. Serving and scale
+
+- [ ] Serve search and health checks through axum. Verify validation, tracing, overload handling and graceful shutdown.
+- [ ] Benchmark 100,000 chunks, stress-test one million and measure how one workspace affects another’s latency and ranking.
+- [ ] **Done** when end-to-end checks pass under load and the report records latency, throughput, resource use and limits reached.
+
+Optional experiments in this phase include tenant-specific BM25 statistics, GPU exact search and HNSW. Compare HNSW with exact neighbors and human relevance labels separately.
 
 ## Outside the initial scope
 
