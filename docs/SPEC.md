@@ -2,7 +2,7 @@
 
 Given a question, a tenant and a token budget, `hrr` returns ranked passages from that tenant’s documents. Each passage points back to its source. The caller decides how to answer the question.
 
-This is the implementation plan. See the [glossary](CONTEXT.md) for terminology. Numeric tuning defaults are starting points for experiments. Record changes alongside the baseline that motivated them.
+This is the implementation plan. See the [glossary](CONTEXT.md) for terminology and the [architecture diagrams](ARCHITECTURE.md) for walkthroughs. Numeric tuning defaults are starting points for experiments. Record changes alongside the baseline that motivated them.
 
 ## What we want to learn
 
