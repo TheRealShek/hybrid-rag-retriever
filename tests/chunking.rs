@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -419,4 +420,525 @@ fn pinned_tokenizer_rejects_wrong_digest() {
         DEFAULT_MAX_TOKENS,
     );
     assert!(matches!(error, Err(hrr::ChunkError::DigestMismatch { .. })));
+}
+
+#[test]
+fn oversized_blockquote_skips_structural_gaps_and_keeps_code_pairs() {
+    let source = "# Derive\n\n\
+> [!EXAMPLE]\n\
+> First example intro:\n\
+>\n\
+> ```rust\n\
+> struct First;\n\
+> ```\n\
+>\n\
+> ----\n\
+>\n\
+> Second example intro:\n\
+>\n\
+> ```rust\n\
+> struct Second;\n\
+> ```\n";
+    let parsed = parse_document(source, "derive.md", DocumentFormat::Markdown);
+    let chunker = default_chunker(48);
+    let chunks = chunker
+        .chunk_document(source, &parsed)
+        .unwrap();
+
+    assert!(chunks.len() >= 2);
+    let mut prev_end = 0;
+    for chunk in &chunks {
+        assert!(chunk.token_count <= 48);
+        assert!(
+            chunk
+                .range
+                .start
+                >= prev_end,
+            "chunks must stay ordered and non-overlapping"
+        );
+        prev_end = chunk
+            .range
+            .end;
+        let text = &source[chunk
+            .range
+            .clone()];
+        assert!(
+            text.chars()
+                .any(char::is_alphanumeric),
+            "unexpected structural-only chunk: {text:?}"
+        );
+    }
+
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                let text = &source[chunk
+                    .range
+                    .clone()];
+                text.contains("First example intro:") && text.contains("struct First;")
+            })
+    );
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                let text = &source[chunk
+                    .range
+                    .clone()];
+                text.contains("Second example intro:") && text.contains("struct Second;")
+            })
+    );
+
+    // Non-breaking spaces make `-\u{00A0}-\u{00A0}-` ordinary paragraph text, not a rule.
+    // Keep the nested code oversized so `push_container_block` evaluates the gap directly.
+    let mut nbsp_code = String::new();
+    for index in 0..18 {
+        let _ = writeln!(nbsp_code, "> let keep_{index} = {index};");
+    }
+    let nbsp_source = format!("# Quote\n\n> -\u{00A0}-\u{00A0}-\n>\n> ```rust\n{nbsp_code}> ```\n");
+    let nbsp_chunks = chunker
+        .chunk_document(
+            &nbsp_source,
+            &parse_document(&nbsp_source, "nbsp.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(
+        nbsp_chunks
+            .iter()
+            .any(|chunk| {
+                nbsp_source[chunk
+                    .range
+                    .clone()]
+                .contains("-\u{00A0}-\u{00A0}-")
+            })
+    );
+}
+
+#[test]
+fn oversized_list_keeps_bullet_and_ordered_markers_with_item_text() {
+    let filler = "Earlier list item sentence explaining context. ".repeat(10);
+    let source = format!(
+        "# Commands\n\n\
+- {filler}\n\n\
+* Loose star item intro:\n\n\
+  ```sh\n\
+  cargo check\n\
+  ```\n\n\
+1. Display the tree:\n\n\
+   ```sh\n\
+   cargo tree\n\
+   ```\n"
+    );
+    let parsed = parse_document(&source, "commands.md", DocumentFormat::Markdown);
+    let chunker = default_chunker(48);
+    let chunks = chunker
+        .chunk_document(&source, &parsed)
+        .unwrap();
+
+    let mut prev_end = 0;
+    for chunk in &chunks {
+        assert!(chunk.token_count <= 48);
+        assert!(
+            chunk
+                .range
+                .start
+                >= prev_end
+        );
+        prev_end = chunk
+            .range
+            .end;
+        let text = &source[chunk
+            .range
+            .clone()];
+        assert!(
+            !matches!(text.trim(), "*" | "-" | "+" | "1."),
+            "unexpected standalone list marker chunk: {text:?}"
+        );
+    }
+
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                let text = &source[chunk
+                    .range
+                    .clone()];
+                text.contains("* Loose star item intro:") && text.contains("cargo check")
+            })
+    );
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                let text = &source[chunk
+                    .range
+                    .clone()];
+                text.contains("1. Display the tree:") && text.contains("cargo tree")
+            })
+    );
+
+    // Nested `- 1. ` whose first sentence exceeds the budget must keep the markers with prose.
+    let long_item = format!(
+        "- 1. {} First sentence ends here. Second sentence.",
+        "ownership borrowing lifetime ".repeat(14)
+    );
+    let nested_chunks = chunker
+        .chunk_document(
+            &long_item,
+            &parse_document(&long_item, "nested.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(nested_chunks.len() >= 2);
+    let first = &long_item[nested_chunks[0]
+        .range
+        .clone()];
+    assert!(
+        first.starts_with("- 1. ownership"),
+        "expected nested list marker to stay with item text, got {first:?}"
+    );
+}
+
+#[test]
+fn oversized_code_blocks_rebalance_closing_fence_tails() {
+    let chunker = default_chunker(48);
+    let mut body = String::new();
+    for line_index in 0..20 {
+        let _ = writeln!(body, "let value_{line_index} = {line_index};");
+    }
+    let plain = format!("# Code\n\n```rust\n{body}}}\n```\n");
+    let mut quoted_body = String::new();
+    for line in body.lines() {
+        let _ = writeln!(quoted_body, "> {line}");
+    }
+    let quoted = format!("# Code\n\n> ```rust\n{quoted_body}> }}\n> ```\n");
+
+    for (filename, source) in [("plain.md", plain), ("quoted.md", quoted)] {
+        let parsed = parse_document(&source, filename, DocumentFormat::Markdown);
+        let chunks = chunker
+            .chunk_document(&source, &parsed)
+            .unwrap();
+        assert!(chunks.len() >= 2, "expected {filename} to split");
+        for chunk in &chunks {
+            assert!(chunk.token_count <= 48);
+        }
+        let last = &source[chunks
+            .last()
+            .unwrap()
+            .range
+            .clone()];
+        assert!(
+            last.contains("```") && last.contains('}') && last.contains("let value_"),
+            "expected closing fence and brace to stay with code in {filename}, got {last:?}"
+        );
+    }
+
+    // Long single code line split by tokens must merge its trailing slice with the closing fence.
+    let single_line = format!(
+        "# Long\n\n```rust\nlet s = \"{}\";\n```\n",
+        "word ".repeat(48)
+    );
+    let long_chunks = chunker
+        .chunk_document(
+            &single_line,
+            &parse_document(&single_line, "long.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(long_chunks.len() >= 2);
+    let long_last = &single_line[long_chunks
+        .last()
+        .unwrap()
+        .range
+        .clone()];
+    assert!(
+        long_last.contains("```") && long_last.contains("word"),
+        "expected token-split tail to merge with closing fence, got {long_last:?}"
+    );
+}
+
+#[test]
+fn heading_only_update_clears_chunks_and_stays_idempotent() {
+    let fixture = temp_fixture("zero-chunks");
+    let root = fixture.join("book");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("chapter.md");
+    fs::write(&file, "# Chapter\n\nSome body text.\n").unwrap();
+
+    let first = ingest(&root, "rust", "book", &data_dir).unwrap();
+    assert_eq!(first.added, 1);
+    assert_eq!(first.chunks_written, 1);
+
+    fs::write(&file, "# Only a heading\n").unwrap();
+    let updated = ingest(&root, "rust", "book", &data_dir).unwrap();
+    assert_eq!(updated.updated, 1);
+    assert_eq!(updated.chunks_written, 0);
+
+    let repeat = ingest(&root, "rust", "book", &data_dir).unwrap();
+    assert_eq!(repeat.unchanged, 1);
+    assert_eq!(repeat.updated, 0);
+    assert_eq!(repeat.chunks_written, 0);
+
+    let connection = Connection::open(data_dir.join("corpus.sqlite3")).unwrap();
+    let docs: i64 = connection
+        .query_row("SELECT count(*) FROM documents", [], |row| row.get(0))
+        .unwrap();
+    let states: i64 = connection
+        .query_row("SELECT count(*) FROM document_chunk_state", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let chunks: i64 = connection
+        .query_row("SELECT count(*) FROM chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!((docs, states, chunks), (1, 1, 0));
+
+    drop(connection);
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn standalone_html_scaffolding_is_dropped_while_mixed_and_code_html_stay() {
+    let long_comment = format!("<!-- {} -->", "obsolete anchor note ".repeat(30));
+    let source = format!(
+        "# Guide\n\n\
+<!-- Old headings. Do not remove or links may break. -->\n\
+<a id=\"local-documentation\"></a>\n\n\
+## Split Comment\n\n\
+{long_comment}\n\n\
+## Wrappers\n\n\
+<dl>\n\n\
+## Mixed Directive\n\n\
+<!-- template:attributes -->\n\
+r[attributes.codegen.cold]\n\n\
+## Option Docs\n\n\
+<dl>\n\
+<dt>--git</dt>\n\
+<dd>Git repository URL to add.</dd>\n\
+</dl>\n\n\
+## Closing Wrapper\n\n\
+</Listing>\n\n\
+## Code Literal\n\n\
+```html\n\
+<!-- keep literal comment -->\n\
+<dl>\n\
+<a id=\"keep-in-code\"></a>\n\
+</dl>\n\
+```\n"
+    );
+    let parsed = parse_document(&source, "guide.md", DocumentFormat::Markdown);
+    let chunker = default_chunker(48);
+    let chunks = chunker
+        .chunk_document(&source, &parsed)
+        .unwrap();
+
+    for chunk in &chunks {
+        let text = source[chunk
+            .range
+            .clone()]
+        .trim();
+        assert!(!text.contains("Old headings. Do not remove"));
+        assert!(!text.contains("obsolete anchor note"));
+        assert!(!matches!(text, "<dl>" | "</dl>" | "</Listing>"));
+    }
+
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                source[chunk
+                    .range
+                    .clone()]
+                .contains("r[attributes.codegen.cold]")
+            })
+    );
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                let text = &source[chunk
+                    .range
+                    .clone()];
+                text.contains("--git") && text.contains("Git repository URL")
+            })
+    );
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                let text = &source[chunk
+                    .range
+                    .clone()];
+                text.contains("<!-- keep literal comment -->") && text.contains("keep-in-code")
+            })
+    );
+}
+
+#[test]
+fn scaffolding_only_document_keeps_bytes_with_zero_chunks() {
+    let fixture = temp_fixture("scaffolding-only");
+    let root = fixture.join("book");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    let original = "<!-- only comment -->\n<a id=\"anchor\"></a>\n</dl>\n";
+    fs::write(root.join("scaffolding.md"), original).unwrap();
+
+    let report = ingest(&root, "rust", "book", &data_dir).unwrap();
+    assert_eq!(report.added, 1);
+    assert_eq!(report.chunks_written, 0);
+
+    let connection = Connection::open(data_dir.join("corpus.sqlite3")).unwrap();
+    let stored: Vec<u8> = connection
+        .query_row(
+            "SELECT original FROM documents WHERE relative_path = 'scaffolding.md'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let chunk_count: i64 = connection
+        .query_row("SELECT count(*) FROM chunks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(stored, original.as_bytes());
+    assert_eq!(chunk_count, 0);
+
+    drop(connection);
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn short_opening_fence_stays_attached_to_oversized_first_code_line() {
+    let error_line = format!(
+        "error[E0277]: {}",
+        "very_long_trait_bound_segment_".repeat(18)
+    );
+    let source = format!("# Streams\n\n```text\n{error_line}\n```\n");
+    let parsed = parse_document(&source, "streams.md", DocumentFormat::Markdown);
+    let chunker = default_chunker(48);
+    let chunks = chunker
+        .chunk_document(&source, &parsed)
+        .unwrap();
+
+    assert!(chunks.len() >= 2);
+    let first = &source[chunks[0]
+        .range
+        .clone()];
+    assert!(
+        first.starts_with("```text\nerror[E0277]:"),
+        "expected opening fence to stay attached to first code line, got {first:?}"
+    );
+    assert!(
+        chunks[0]
+            .code_language
+            .is_none()
+    );
+    for chunk in &chunks[1..] {
+        assert_eq!(
+            chunk
+                .code_language
+                .as_deref(),
+            Some("text")
+        );
+        assert!(chunk.token_count <= 48);
+    }
+    let last = &source[chunks
+        .last()
+        .unwrap()
+        .range
+        .clone()];
+    assert!(
+        last.contains("```") && last.contains("segment"),
+        "expected closing fence to stay attached to code, got {last:?}"
+    );
+}
+
+#[test]
+fn scaffolding_scanner_handles_malformed_whitespace_and_quoted_html() {
+    let source = "# Edge\n\n\
+<a id=\"ws\"> </a>\n\n\
+## Malformed\n\n\
+<a foo\">\"bar></a>\n\n\
+## Quoted Attr\n\n\
+<span title=\"<dl>\">Keep me</span>\n\n\
+## Unterminated\n\n\
+<!-- <dl> unterminated note\n\
+";
+    let parsed = parse_document(source, "edge.md", DocumentFormat::Markdown);
+    let chunker = default_chunker(48);
+    let chunks = chunker
+        .chunk_document(source, &parsed)
+        .unwrap();
+
+    for chunk in &chunks {
+        let text = source[chunk
+            .range
+            .clone()]
+        .trim();
+        assert!(
+            !text.contains("id=\"ws\""),
+            "expected whitespace-only anchor to be dropped, got {text:?}"
+        );
+    }
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                source[chunk
+                    .range
+                    .clone()]
+                .contains("Keep me")
+            })
+    );
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                source[chunk
+                    .range
+                    .clone()]
+                .contains("unterminated note")
+            })
+    );
+}
+
+#[test]
+fn nbsp_before_dashes_in_blockquote_and_deep_fence_at_min_budget() {
+    let mut code = String::new();
+    for index in 0..18 {
+        let _ = writeln!(code, "> let keep_{index} = {index};");
+    }
+    let nbsp_quote = format!("# Quote\n\n> ```rust\n{code}> ```\n>\n> \u{00A0}---\n");
+    let chunker = default_chunker(48);
+    let chunks = chunker
+        .chunk_document(
+            &nbsp_quote,
+            &parse_document(&nbsp_quote, "nbsp_tail.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(
+        chunks
+            .iter()
+            .any(|chunk| {
+                nbsp_quote[chunk
+                    .range
+                    .clone()]
+                .contains("\u{00A0}---")
+            }),
+        "expected NBSP-prefixed paragraph after quoted code to survive"
+    );
+
+    let nested = format!(
+        "> > > > > > > ```rust\n> > > > > > > {}\n> > > > > > > ```\n",
+        "long_identifier_".repeat(12)
+    );
+    let tight_chunker = default_chunker(16);
+    let tight_chunks = tight_chunker
+        .chunk_document(
+            &nested,
+            &parse_document(&nested, "nested.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(!tight_chunks.is_empty());
+    for chunk in &tight_chunks {
+        assert!(chunk.token_count <= 16);
+    }
 }

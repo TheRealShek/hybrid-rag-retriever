@@ -2,7 +2,7 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges, chunks passages within the pinned BGE-small-en-v1.5 256-token budget, and stores chunk metadata and BLAKE3 input hashes. Search is planned.
+Phase 1 is complete. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, and stores chunk metadata and BLAKE3 input hashes. Phase 2 (keyword search and evaluation) is next.
 
 ## Try it
 

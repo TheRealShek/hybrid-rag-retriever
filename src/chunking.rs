@@ -25,8 +25,8 @@ pub const TOKENIZER_REVISION: &str = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a";
 pub const DEFAULT_TOKENIZER_BLAKE3: &str =
     "6e933bf59db40b8b2a0de480fe5006662770757e1e1671eb7e48ff6a5f00b0b4";
 
-const PARSER_VERSION: u32 = 1;
-const CHUNKER_VERSION: u32 = 1;
+const PARSER_VERSION: u32 = 2;
+const CHUNKER_VERSION: u32 = 3;
 const CONTEXT_POLICY_VERSION: u32 = 1;
 
 /// A passage derived from a parsed document, with its original byte range kept separate
@@ -310,9 +310,18 @@ impl Chunker {
         }
 
         self.flush_pending(&mut chunks, source, &mut pending)?;
+
+        // Drop finished chunks whose non-whitespace bytes are entirely parser-confirmed
+        // HTML scaffolding (comments, empty `id` anchors, bare `<dl>`, `</dl>`, `</Listing>`).
+        let scaffolding_spans = &document.html_scaffolding_spans;
+        if !scaffolding_spans.is_empty() {
+            chunks.retain(|chunk| !is_covered_by_spans(source, &chunk.range, scaffolding_spans));
+        }
+
         Ok(chunks)
     }
 
+    /// Emit the buffered prose chunk (if any) when a heading, rule, or EOF ends the group.
     fn flush_pending(
         &self,
         chunks: &mut Vec<Chunk>,
@@ -332,6 +341,9 @@ impl Chunker {
         )
     }
 
+    /// Place a top-level code block: append to the pending prose chunk when it fits,
+    /// otherwise pair it with only the immediately preceding introduction paragraph in a
+    /// fresh chunk before falling back to emitting the code block on its own.
     #[allow(clippy::too_many_arguments)]
     fn handle_code_block(
         &self,
@@ -421,6 +433,9 @@ impl Chunker {
         )
     }
 
+    /// Accumulate a prose, list, or quote block into `pending` while it shares the same
+    /// heading path and fits within `self.max_tokens`; otherwise flush `pending` and
+    /// delegate oversized containers or prose to their dedicated splitters.
     #[allow(clippy::too_many_arguments)]
     fn handle_non_code_block(
         &self,
@@ -499,6 +514,9 @@ impl Chunker {
         }
     }
 
+    /// Split an oversized list or blockquote around its nested code blocks so code stays
+    /// intact (and paired with its intro paragraph + bare list marker when possible)
+    /// while skipping quote/rule/marker-only gaps left between child blocks.
     #[allow(clippy::too_many_arguments)]
     fn push_container_block(
         &self,
@@ -534,18 +552,29 @@ impl Chunker {
             }
 
             if code_trimmed.start > cursor {
-                // Keep a nested code example with its introduction paragraph when both fit
-                // in a fresh chunk.
+                // Keep a nested code example with its introduction paragraph (and any
+                // immediately preceding bare list marker) when they fit in a fresh chunk.
                 if let Some(intro) = find_preceding_paragraph(
                     &all_blocks[block_index + 1..],
                     cursor,
                     code_trimmed.start,
                     source,
                 ) {
-                    let pair = trim_range(source, intro.start..code_trimmed.end);
-                    if self.fits(context_prefix, None, &source[pair.clone()])? {
-                        let before = trim_range(source, cursor..intro.start);
-                        if !before.is_empty() {
+                    let intro_start = include_preceding_list_marker(source, cursor, intro.start);
+                    let pair = trim_range(source, intro_start..code_trimmed.end);
+                    let pair_range = if self.fits(context_prefix, None, &source[pair.clone()])? {
+                        Some((intro_start, pair))
+                    } else if intro_start != intro.start {
+                        let without_marker = trim_range(source, intro.start..code_trimmed.end);
+                        self.fits(context_prefix, None, &source[without_marker.clone()])?
+                            .then_some((intro.start, without_marker))
+                    } else {
+                        None
+                    };
+
+                    if let Some((before_end, chosen_pair)) = pair_range {
+                        let before = trim_range(source, cursor..before_end);
+                        if !before.is_empty() && !is_structural_only_gap(&source[before.clone()]) {
                             self.push_prose_block(
                                 chunks,
                                 source,
@@ -557,7 +586,7 @@ impl Chunker {
                         self.push_range(
                             chunks,
                             source,
-                            pair,
+                            chosen_pair,
                             container_block
                                 .heading_path
                                 .clone(),
@@ -570,7 +599,9 @@ impl Chunker {
                 }
 
                 let prose_before = trim_range(source, cursor..code_trimmed.start);
-                if !prose_before.is_empty() {
+                if !prose_before.is_empty()
+                    && !is_structural_only_gap(&source[prose_before.clone()])
+                {
                     self.push_prose_block(
                         chunks,
                         source,
@@ -594,7 +625,7 @@ impl Chunker {
 
         if cursor < container_range.end {
             let tail = trim_range(source, cursor..container_range.end);
-            if !tail.is_empty() {
+            if !tail.is_empty() && !is_structural_only_gap(&source[tail.clone()]) {
                 self.push_prose_block(
                     chunks,
                     source,
@@ -608,6 +639,10 @@ impl Chunker {
         Ok(())
     }
 
+    /// Build the `Title > H2 > H3` prefix capped at 25% of `max_tokens`.
+    /// Removes duplicate occurrences of the title (keeping the rightmost/nearest match),
+    /// drops outer headings first when tight, and trims even the nearest heading on a
+    /// valid UTF-8 token boundary if it alone exceeds `context_budget`.
     fn build_context_prefix(
         &self,
         title: &str,
@@ -667,6 +702,9 @@ impl Chunker {
         self.trim_to_token_budget(nearest, self.context_budget)
     }
 
+    /// Shorten `text` to the longest valid UTF-8 prefix whose token count (without special
+    /// tokens) is at most `budget`. Uses tokenizer offsets first and falls back to binary
+    /// search across character boundaries if the offset guess still exceeds `budget`.
     fn trim_to_token_budget(&self, text: &str, budget: usize) -> Result<String, ChunkError> {
         if budget == 0 || text.is_empty() {
             return Ok(String::new());
@@ -713,6 +751,8 @@ impl Chunker {
             .to_owned())
     }
 
+    /// True when the assembled index text (prefix + optional code fence label + snippet),
+    /// including model special tokens, fits within `self.max_tokens`.
     fn fits(
         &self,
         context_prefix: &str,
@@ -723,6 +763,8 @@ impl Chunker {
         Ok(self.count_tokens(&assembled, true)? <= self.max_tokens)
     }
 
+    /// Greedily pack sentences from `range` into chunks, falling back to token-boundary
+    /// hard splits only for single sentences that exceed `self.max_tokens` on their own.
     fn push_prose_block(
         &self,
         chunks: &mut Vec<Chunk>,
@@ -782,6 +824,8 @@ impl Chunker {
         Ok(())
     }
 
+    /// Emit a code block whole when it fits; otherwise pack lines, rebalance any lonely
+    /// closing-fence tail chunk, and finalize each fragment with continuation labels.
     fn push_code_block(
         &self,
         chunks: &mut Vec<Chunk>,
@@ -803,30 +847,98 @@ impl Chunker {
         }
 
         let block_start = range.start;
-        let lines = line_ranges(source, range);
-        let mut current: Option<Range<usize>> = None;
+        // Phase 1: greedily pack lines and split oversized lines (keeping short opening
+        // fences paired with oversized first code lines when the budget admits code).
+        let mut fragments = self.pack_code_lines(source, range, context_prefix, code_language)?;
 
-        for line in lines {
+        // Phase 2: pull trailing code lines onto a closing-fence-only tail chunk so the
+        // fence stays with code context instead of becoming an isolated chunk.
+        self.rebalance_closing_fence(
+            &mut fragments,
+            source,
+            block_start,
+            context_prefix,
+            code_language,
+        )?;
+
+        // Phase 3: emit each fragment with its language label on continuations only.
+        for fragment in fragments {
+            let label = continuation_label(fragment.start, block_start, code_language);
+            self.push_range(
+                chunks,
+                source,
+                fragment,
+                heading_path.to_vec(),
+                context_prefix.to_owned(),
+                label.map(str::to_owned),
+            )?;
+        }
+
+        Ok(())
+    }
+
+    /// Pack non-empty code lines into token-bounded fragments, hard-splitting any single
+    /// oversized line and keeping a short opening fence attached to an oversized first
+    /// code line when the first split fragment actually reaches into the code.
+    fn pack_code_lines(
+        &self,
+        source: &str,
+        range: Range<usize>,
+        context_prefix: &str,
+        code_language: Option<&str>,
+    ) -> Result<Vec<Range<usize>>, ChunkError> {
+        let block_start = range.start;
+        let lines = line_ranges(source, range);
+        let mut fragments: Vec<Range<usize>> = Vec::new();
+        let mut current: Option<Range<usize>> = None;
+        let mut line_index = 0;
+
+        while line_index < lines.len() {
+            let line = lines[line_index].clone();
             if let Some(active) = current.take() {
                 let combined = trim_range(source, active.start..line.end);
                 let label = continuation_label(combined.start, block_start, code_language);
                 if self.fits(context_prefix, label, &source[combined.clone()])? {
                     current = Some(combined);
+                    line_index += 1;
                     continue;
                 }
-                let active_label = continuation_label(active.start, block_start, code_language);
-                self.push_range(
-                    chunks,
-                    source,
-                    active,
-                    heading_path.to_vec(),
-                    context_prefix.to_owned(),
-                    active_label.map(str::to_owned),
-                )?;
+                fragments.push(active);
             }
 
             let line_label = continuation_label(line.start, block_start, code_language);
-            if self.fits(context_prefix, line_label, &source[line.clone()])? {
+            let line_fits = self.fits(context_prefix, line_label, &source[line.clone()])?;
+
+            if line_index == 0
+                && line_index + 1 < lines.len()
+                && line_fits
+                && is_opening_fence_line(&source[line.clone()])
+            {
+                let next_line = &lines[line_index + 1];
+                let next_label = continuation_label(next_line.start, block_start, code_language);
+                if !self.fits(context_prefix, next_label, &source[next_line.clone()])? {
+                    let combined = trim_range(source, line.start..next_line.end);
+                    let pieces = self.split_by_tokens(
+                        source,
+                        combined,
+                        context_prefix,
+                        code_language,
+                        Some(block_start),
+                    )?;
+                    // Only commit the combined split when the first fragment actually
+                    // reaches past the opening fence line into the code body.
+                    if pieces
+                        .first()
+                        .is_some_and(|first| first.end > line.end)
+                    {
+                        fragments.extend(pieces);
+                        line_index += 2;
+                        continue;
+                    }
+                }
+            }
+
+            if line_fits {
                 current = Some(line);
             } else {
                 let pieces = self.split_by_tokens(
@@ -836,35 +948,81 @@ impl Chunker {
                     code_language,
                     Some(block_start),
                 )?;
-                for piece in pieces {
-                    let piece_label = continuation_label(piece.start, block_start, code_language);
-                    self.push_range(
-                        chunks,
-                        source,
-                        piece,
-                        heading_path.to_vec(),
-                        context_prefix.to_owned(),
-                        piece_label.map(str::to_owned),
-                    )?;
-                }
+                fragments.extend(pieces);
             }
+            line_index += 1;
         }
 
         if let Some(active) = current {
-            let active_label = continuation_label(active.start, block_start, code_language);
-            self.push_range(
-                chunks,
+            fragments.push(active);
+        }
+
+        Ok(fragments)
+    }
+
+    /// Pull lines (or the whole preceding single-line fragment, e.g. a token-split tail)
+    /// onto a closing-fence-only tail chunk so closing fences stay attached to real code.
+    fn rebalance_closing_fence(
+        &self,
+        fragments: &mut Vec<Range<usize>>,
+        source: &str,
+        block_start: usize,
+        context_prefix: &str,
+        code_language: Option<&str>,
+    ) -> Result<(), ChunkError> {
+        if fragments.len() < 2 {
+            return Ok(());
+        }
+
+        while fragments.len() >= 2 {
+            let last_index = fragments.len() - 1;
+            let prev_index = last_index - 1;
+            if !is_closing_fence_tail(&source[fragments[last_index].clone()]) {
+                break;
+            }
+
+            let prev_lines = line_ranges(source, fragments[prev_index].clone());
+            if prev_lines.len() < 2 {
+                // Previous fragment is one line (often the tail of a token-split line);
+                // merge it whole with the closing fence if the combined chunk fits.
+                let merged = trim_range(
+                    source,
+                    fragments[prev_index].start..fragments[last_index].end,
+                );
+                let label = continuation_label(merged.start, block_start, code_language);
+                if !self.fits(context_prefix, label, &source[merged.clone()])? {
+                    break;
+                }
+                fragments[prev_index] = merged;
+                fragments.pop();
+                continue;
+            }
+
+            let moved = &prev_lines[prev_lines.len() - 1];
+            let candidate_last = trim_range(source, moved.start..fragments[last_index].end);
+            let label = continuation_label(candidate_last.start, block_start, code_language);
+            if !self.fits(context_prefix, label, &source[candidate_last.clone()])? {
+                break;
+            }
+
+            let candidate_prev = trim_range(
                 source,
-                active,
-                heading_path.to_vec(),
-                context_prefix.to_owned(),
-                active_label.map(str::to_owned),
-            )?;
+                fragments[prev_index].start..prev_lines[prev_lines.len() - 2].end,
+            );
+            if candidate_prev.is_empty() {
+                break;
+            }
+
+            fragments[prev_index] = candidate_prev;
+            fragments[last_index] = candidate_last;
         }
 
         Ok(())
     }
 
+    /// Hard-split an oversized prose sentence or code line along valid UTF-8 tokenizer
+    /// end offsets, using a sliding window of at most `max_tokens + 1` candidate ends so
+    /// very long runs stay near-linear.
     fn split_by_tokens(
         &self,
         source: &str,
@@ -943,6 +1101,8 @@ impl Chunker {
         Ok(pieces)
     }
 
+    /// Collect sorted, deduplicated absolute byte offsets where tokens end inside `range`,
+    /// falling back to Unicode character boundaries if the tokenizer yields no offsets.
     fn collect_split_ends(
         &self,
         source: &str,
@@ -980,6 +1140,8 @@ impl Chunker {
         Ok(candidate_ends)
     }
 
+    /// Finalize one chunk: trim outer whitespace, recount tokens on the assembled index
+    /// text (failing if over `max_tokens`), and compute content, keyword, and vector hashes.
     fn push_range(
         &self,
         chunks: &mut Vec<Chunk>,
@@ -1155,6 +1317,211 @@ fn trim_range(source: &str, range: Range<usize>) -> Range<usize> {
     start..start + trimmed.len()
 }
 
+/// Return the earlier start offset when a bare list marker immediately precedes `intro_start`
+/// within `[cursor, intro_start)`.
+fn include_preceding_list_marker(source: &str, cursor: usize, intro_start: usize) -> usize {
+    if intro_start <= cursor {
+        return intro_start;
+    }
+
+    let prefix = &source[cursor..intro_start];
+    let line_offset = prefix
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let candidate = &prefix[line_offset..];
+    let trimmed = strip_quote_prefix(candidate).trim();
+    if is_bare_list_marker(trimmed) {
+        let leading = candidate.len()
+            - candidate
+                .trim_start()
+                .len();
+        cursor + line_offset + leading
+    } else {
+        intro_start
+    }
+}
+
+/// True when every non-empty line holds only blockquote markers, thematic breaks,
+/// or bare list markers left behind by splitting a container around child blocks.
+/// Uses ASCII space/tab trimming so Unicode whitespace (like NBSP before `---`) preserves
+/// real CommonMark paragraphs.
+fn is_structural_only_gap(text: &str) -> bool {
+    for line in text.lines() {
+        let content = strip_quote_prefix(line).trim_matches([' ', '\t']);
+        if content.is_empty() || is_thematic_break(content) || is_bare_list_marker(content) {
+            continue;
+        }
+        return false;
+    }
+
+    true
+}
+
+/// Strip leading ASCII spaces/tabs and repeated `>` blockquote markers from a line,
+/// leaving Unicode whitespace (such as NBSP) intact to match CommonMark rules.
+fn strip_quote_prefix(mut line: &str) -> &str {
+    loop {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        if let Some(rest) = trimmed.strip_prefix('>') {
+            line = rest;
+        } else {
+            return trimmed;
+        }
+    }
+}
+
+/// Match a CommonMark thematic break (3+ identical `-`, `*`, or `_` chars separated only
+/// by ASCII spaces or tabs, never Unicode whitespace like NBSP).
+fn is_thematic_break(text: &str) -> bool {
+    let mut marker = None;
+    let mut count = 0usize;
+    for ch in text.chars() {
+        if matches!(ch, ' ' | '\t') {
+            continue;
+        }
+        if !matches!(ch, '-' | '*' | '_') {
+            return false;
+        }
+        match marker {
+            None => marker = Some(ch),
+            Some(expected) if expected != ch => return false,
+            Some(_) => {}
+        }
+        count += 1;
+    }
+
+    count >= 3
+}
+
+/// Match a standalone Markdown bullet (`*`, `-`, `+`) or ordered marker (`1.`, `2)`).
+fn is_bare_list_marker(text: &str) -> bool {
+    if matches!(text, "*" | "-" | "+") {
+        return true;
+    }
+
+    let Some(digits) = text
+        .strip_suffix('.')
+        .or_else(|| text.strip_suffix(')'))
+    else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.len() <= 9
+        && digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+}
+
+/// True when a code chunk contains only a closing fence line and optional closing braces
+/// or semicolons (`}`, `);`, `};`), so it should borrow real code context when possible.
+fn is_closing_fence_tail(text: &str) -> bool {
+    let mut saw_fence = false;
+    for line in text.lines() {
+        let content = strip_quote_prefix(line).trim();
+        if content.is_empty() {
+            continue;
+        }
+        if is_closing_fence_line(content) {
+            saw_fence = true;
+            continue;
+        }
+        if matches!(content, "}" | ");" | "};") {
+            continue;
+        }
+        return false;
+    }
+
+    saw_fence
+}
+
+/// True when `line` starts a fenced code block opener (3+ backticks or tildes,
+/// optionally inside a blockquote, and optionally followed by an info string).
+fn is_opening_fence_line(line: &str) -> bool {
+    let content = strip_quote_prefix(line).trim_end();
+    let Some(first) = content
+        .chars()
+        .next()
+    else {
+        return false;
+    };
+    if !matches!(first, '`' | '~') {
+        return false;
+    }
+    let fence_len = content
+        .bytes()
+        .take_while(|&byte| byte == first as u8)
+        .count();
+    fence_len >= 3
+}
+
+/// True when every non-whitespace byte in `range` lies inside the sorted, merged `spans`.
+fn is_covered_by_spans(source: &str, range: &Range<usize>, spans: &[Range<usize>]) -> bool {
+    let slice = &source[range.clone()];
+    let mut span_index = spans.partition_point(|span| span.end <= range.start);
+
+    for (rel_offset, ch) in slice.char_indices() {
+        if ch.is_whitespace() {
+            continue;
+        }
+        let abs_offset = range.start + rel_offset;
+        while span_index < spans.len() && spans[span_index].end <= abs_offset {
+            span_index += 1;
+        }
+        let Some(span) = spans.get(span_index) else {
+            return false;
+        };
+        if abs_offset < span.start {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// Match a line consisting solely of three or more backticks or tildes.
+fn is_closing_fence_line(text: &str) -> bool {
+    let Some(first) = text
+        .chars()
+        .next()
+    else {
+        return false;
+    };
+    matches!(first, '`' | '~')
+        && text.len() >= 3
+        && text
+            .chars()
+            .all(|ch| ch == first)
+}
+
+/// True when the period at `punctuation_index` closes an ordered list marker (`1.`,
+/// including inside blockquotes or nested bullets like `- 1. `), not a prose sentence.
+fn is_ordered_list_prefix(source: &str, range_start: usize, punctuation_index: usize) -> bool {
+    let slice = &source[range_start..punctuation_index];
+    let line_start = slice
+        .rfind('\n')
+        .map_or(0, |index| index + 1);
+    let mut prefix = &slice[line_start..];
+    loop {
+        prefix = strip_quote_prefix(prefix);
+        if let Some(rest) = prefix
+            .strip_prefix("- ")
+            .or_else(|| prefix.strip_prefix("* "))
+            .or_else(|| prefix.strip_prefix("+ "))
+        {
+            prefix = rest;
+        } else {
+            break;
+        }
+    }
+    !prefix.is_empty()
+        && prefix.len() <= 9
+        && prefix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+}
+
+/// Split prose into sentence/paragraph byte ranges on blank lines and sentence-ending
+/// punctuation followed by whitespace (or EOF), ignoring ordered list markers like `1. `.
 fn sentence_ranges(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
     let slice = &source[range.clone()];
     let mut ranges = Vec::new();
@@ -1184,7 +1551,8 @@ fn sentence_ranges(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
                 None => true,
                 Some(&(_, next_ch)) => next_ch.is_whitespace(),
             };
-            if is_boundary {
+            if is_boundary && !(ch == '.' && is_ordered_list_prefix(source, range.start, abs_index))
+            {
                 let candidate = trim_range(source, start..end);
                 if !candidate.is_empty() {
                     ranges.push(candidate);
@@ -1202,6 +1570,8 @@ fn sentence_ranges(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
     ranges
 }
 
+/// Split a code block into trimmed non-empty line ranges; blank lines between retained
+/// lines stay intact because emitted chunks slice `first_line.start..last_line.end`.
 fn line_ranges(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
     let slice = &source[range.clone()];
     let mut ranges = Vec::new();
@@ -1240,6 +1610,8 @@ fn max_fitting_index(
     Ok(best)
 }
 
+/// Hash `parts` with an 8-byte little-endian length prefix before each slice so
+/// moving bytes between fields always changes the BLAKE3 digest.
 fn hash_length_delimited(parts: &[&[u8]]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     for part in parts {

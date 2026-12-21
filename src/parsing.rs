@@ -1,7 +1,11 @@
+mod scaffolding;
+
 use std::ops::Range;
 use std::sync::Arc;
 
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+
+use scaffolding::{html_scaffolding_spans, leading_frontmatter_end};
 
 /// Syntax used to identify the document's structure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +21,8 @@ pub struct ParsedDocument {
     pub title: String,
     /// Containers precede their children. Parent and child ranges can overlap.
     pub blocks: Vec<DocumentBlock>,
+    /// Sorted, merged byte ranges of parser-confirmed HTML scaffolding (empty for plain text).
+    pub(crate) html_scaffolding_spans: Vec<Range<usize>>,
 }
 
 /// A structural element with a half-open byte range into the original text.
@@ -49,23 +55,34 @@ pub fn parse_document(source: &str, filename: &str, format: DocumentFormat) -> P
         DocumentFormat::PlainText => ParsedDocument {
             title: filename.to_owned(),
             blocks: plain_text_blocks(source),
+            html_scaffolding_spans: Vec::new(),
         },
     }
 }
 
+/// Walk pulldown-cmark events, tracking active document-level headings and skipping
+/// valid leading YAML frontmatter while keeping all byte ranges in `source` coordinates.
 fn parse_markdown(source: &str, filename: &str) -> ParsedDocument {
-    let mut events = Parser::new(source).into_offset_iter();
+    let body_offset = leading_frontmatter_end(source).unwrap_or(0);
+    let mut events = Parser::new(&source[body_offset..]).into_offset_iter();
     let mut blocks = Vec::new();
+    let mut raw_html_ranges = Vec::new();
     let mut title = None;
     let mut headings: Vec<(u8, Arc<str>)> = Vec::new();
     let mut depth = 0;
 
     while let Some((event, range)) = events.next() {
+        let range = range.start + body_offset..range.end + body_offset;
+        if matches!(event, Event::Html(_) | Event::InlineHtml(_)) {
+            raw_html_ranges.push(range);
+            continue;
+        }
         if matches!(event, Event::End(TagEnd::List(_) | TagEnd::BlockQuote(_))) {
             depth -= 1;
             continue;
         }
-        let Some(kind) = markdown_block_kind(event, &mut events) else {
+        let Some(kind) = markdown_block_kind(event, &mut events, body_offset, &mut raw_html_ranges)
+        else {
             continue;
         };
 
@@ -102,17 +119,26 @@ fn parse_markdown(source: &str, filename: &str) -> ParsedDocument {
     let title = title
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| filename.to_owned());
-    ParsedDocument { title, blocks }
+    let html_scaffolding_spans = html_scaffolding_spans(source, &raw_html_ranges);
+    ParsedDocument {
+        title,
+        blocks,
+        html_scaffolding_spans,
+    }
 }
 
+/// Map a block-start pulldown-cmark event to `BlockKind`, consuming heading events
+/// through their matching closing tag while recording any inline HTML ranges inside them.
 fn markdown_block_kind<'input>(
     event: Event<'input>,
     events: &mut impl Iterator<Item = (Event<'input>, Range<usize>)>,
+    body_offset: usize,
+    raw_html_ranges: &mut Vec<Range<usize>>,
 ) -> Option<BlockKind> {
     let kind = match event {
         Event::Start(Tag::Heading { level, .. }) => BlockKind::Heading {
             level: level as u8,
-            text: heading_text(events),
+            text: heading_text(events, body_offset, raw_html_ranges),
         },
         Event::Start(Tag::Paragraph) => BlockKind::Paragraph,
         Event::Start(Tag::List(_)) => BlockKind::List,
@@ -134,14 +160,21 @@ fn markdown_block_kind<'input>(
     Some(kind)
 }
 
+/// Drain events up to `TagEnd::Heading`, recording inline HTML ranges and returning
+/// the trimmed plain heading text.
 fn heading_text<'input>(
     events: &mut impl Iterator<Item = (Event<'input>, Range<usize>)>,
+    body_offset: usize,
+    raw_html_ranges: &mut Vec<Range<usize>>,
 ) -> Arc<str> {
     let mut text = String::new();
-    for (event, _) in events {
+    for (event, range) in events {
         match event {
             Event::Text(value) | Event::Code(value) => text.push_str(&value),
             Event::SoftBreak | Event::HardBreak => text.push(' '),
+            Event::Html(_) | Event::InlineHtml(_) => {
+                raw_html_ranges.push(range.start + body_offset..range.end + body_offset);
+            }
             Event::End(TagEnd::Heading(_)) => break,
             _ => {}
         }
@@ -150,6 +183,8 @@ fn heading_text<'input>(
     Arc::from(text.trim())
 }
 
+/// Split plain text into paragraph blocks separated by blank lines while keeping
+/// original line endings inside each block's byte range.
 fn plain_text_blocks(source: &str) -> Vec<DocumentBlock> {
     let mut blocks = Vec::new();
     let mut paragraph: Option<Range<usize>> = None;

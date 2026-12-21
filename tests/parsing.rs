@@ -144,3 +144,91 @@ fn plain_text_uses_blank_lines_and_keeps_original_line_endings() {
             .is_empty()
     );
 }
+
+#[test]
+fn leading_yaml_frontmatter_is_skipped_without_shifting_offsets() {
+    let one_field = "---\ntitle: Tokio\n---\n\n# Welcome\n\nBody text.\n";
+    let parsed_one = parse_document(one_field, "index.md", DocumentFormat::Markdown);
+    assert_eq!(parsed_one.title, "Welcome");
+    assert_eq!(
+        parsed_one
+            .blocks
+            .len(),
+        2
+    );
+    assert_eq!(
+        &one_field[parsed_one.blocks[1]
+            .range
+            .clone()],
+        "Body text.\n"
+    );
+    assert_heading_path(&parsed_one.blocks[1], &["Welcome"]);
+
+    let two_fields = "---\ntitle: \"Tutorial\"\nsubtitle: \"Overview\"\n---\n\nFirst paragraph.\n";
+    let parsed_two = parse_document(two_fields, "tutorial.md", DocumentFormat::Markdown);
+    assert_eq!(parsed_two.title, "tutorial.md");
+    assert_eq!(
+        parsed_two
+            .blocks
+            .len(),
+        1
+    );
+    assert_eq!(
+        &two_fields[parsed_two.blocks[0]
+            .range
+            .clone()],
+        "First paragraph.\n"
+    );
+    assert_heading_path(&parsed_two.blocks[0], &[]);
+
+    let only_frontmatter = "---\ntitle: Tokio\n---\n";
+    assert!(
+        parse_document(only_frontmatter, "index.md", DocumentFormat::Markdown)
+            .blocks
+            .is_empty()
+    );
+}
+
+#[test]
+fn setext_headings_and_unterminated_rules_stay_markdown() {
+    let setext = "Heading\n---\n\nBody.\n";
+    let parsed_setext = parse_document(setext, "setext.md", DocumentFormat::Markdown);
+    assert!(matches!(
+        parsed_setext.blocks[0].kind,
+        BlockKind::Heading { level: 2, .. }
+    ));
+    assert_heading_path(&parsed_setext.blocks[1], &["Heading"]);
+
+    let unterminated = "---\ntitle: Foo\n\nBody.\n";
+    let parsed_unterminated = parse_document(unterminated, "rule.md", DocumentFormat::Markdown);
+    assert_eq!(parsed_unterminated.blocks[0].kind, BlockKind::Rule);
+
+    let prose_between = "---\n\nHello world.\n\n---\n";
+    let parsed_prose = parse_document(prose_between, "prose.md", DocumentFormat::Markdown);
+    assert!(
+        parsed_prose
+            .blocks
+            .iter()
+            .any(|block| matches!(block.kind, BlockKind::Paragraph))
+    );
+
+    let url_heading = "---\nhttps://example.com\n---\n\nBody.\n";
+    let parsed_url = parse_document(url_heading, "url.md", DocumentFormat::Markdown);
+    assert_eq!(parsed_url.blocks[0].kind, BlockKind::Rule);
+    assert!(matches!(
+        parsed_url.blocks[1].kind,
+        BlockKind::Heading { level: 2, .. }
+    ));
+}
+
+#[test]
+fn title_falls_back_to_filename_without_h1_and_uses_later_h1() {
+    let h2_only = "## Chapter\n\nBody.\n";
+    let parsed_h2 = parse_document(h2_only, "chapter.md", DocumentFormat::Markdown);
+    assert_eq!(parsed_h2.title, "chapter.md");
+    assert_heading_path(&parsed_h2.blocks[1], &["Chapter"]);
+
+    let h2_then_h1 = "## Intro\n\n# Real Title\n\nBody.\n";
+    let parsed_later = parse_document(h2_then_h1, "chapter.md", DocumentFormat::Markdown);
+    assert_eq!(parsed_later.title, "Real Title");
+}

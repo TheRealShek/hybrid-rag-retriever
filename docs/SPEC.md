@@ -65,6 +65,13 @@ Split oversized code blocks between lines. Keep the language label on each fragm
 
 Use fixed-size chunks as a comparison. Later, consider semantic chunking with the existing embedding model to detect topic changes. Compare retrieval quality and ingestion time against the structure-aware default before adopting it.
 
+### Deferred cleanup notes
+
+- **Embedded HTML comments next to prose or directives:** Kept in Phase 1 so passages and citations stay unchanged; revisit in Phase 4 by comparing stripped vs. raw index text with frozen ranges.
+- **Rust Reference `r[...]` rule markers:** Kept in Phase 1 because users search by rule ID and markers can precede headings or paragraphs; revisit in Phase 4 by attaching IDs as metadata and evaluating exact-ID queries.
+- **`.md` filename fallback on H2/H3-first chapters:** Kept in Phase 1 to follow the H1-or-filename rule above; revisit in Phase 4 by comparing filename stems or heading-only prefixes with frozen ranges.
+- **Lone `|` table delimiter (`appendix-02-operators.md`):** Deferred because a global lone-pipe filter risks erasing real punctuation or code; revisit if a table-aware splitter is added for table-heavy docs.
+
 ### What counts as a change?
 
 | Input | Expected behavior |
@@ -211,9 +218,9 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 
 ### Phase 1. Document ingestion and chunking
 
-- [ ] Set up the Rust library and CLI. Import Markdown and text by workspace and source into SQLite.
-- [ ] Hash documents and chunks, apply token limits and inspect source ranges on a labeled fixture.
-- [ ] **Done** when repeated Rust Book imports produce identical chunks within budget and every citation resolves to the original text.
+- [x] Set up the Rust library and CLI. Import Markdown and text by workspace and source into SQLite.
+- [x] Hash documents and chunks, apply token limits and inspect source ranges on a labeled fixture.
+- [x] **Done** when repeated Rust Book imports produce identical chunks within budget and every citation resolves to the original text.
 
 ### Phase 2. Keyword search and evaluation
 
