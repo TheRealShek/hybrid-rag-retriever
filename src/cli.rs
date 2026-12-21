@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use hrr::{IngestError, IngestReport, ingest};
+use hrr::{
+    Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, IngestError,
+    IngestReport, ingest_with_chunker,
+};
 
 #[derive(Parser)]
 #[command(about = "Retrieve passages from local documentation.")]
@@ -23,6 +26,8 @@ enum Command {
         tenant: String,
         #[arg(long, value_parser = nonblank_id)]
         source: String,
+        #[arg(long)]
+        tokenizer: Option<PathBuf>,
     },
 }
 
@@ -32,8 +37,26 @@ pub(crate) fn run() -> ExitCode {
         root,
         tenant,
         source,
+        tokenizer,
     } = cli.command;
-    let report = match ingest(&root, &tenant, &source, &cli.data_dir) {
+
+    let chunker = match tokenizer {
+        Some(path) => Chunker::from_file(&path, DEFAULT_MAX_TOKENS),
+        None => Chunker::from_pinned_file(
+            std::path::Path::new(DEFAULT_TOKENIZER_PATH),
+            DEFAULT_TOKENIZER_BLAKE3,
+            DEFAULT_MAX_TOKENS,
+        ),
+    };
+    let chunker = match chunker {
+        Ok(chunker) => chunker,
+        Err(error) => {
+            eprintln!("hrr: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let report = match ingest_with_chunker(&root, &tenant, &source, &cli.data_dir, &chunker) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("hrr: {error}");
@@ -68,13 +91,14 @@ fn write_report(report: &IngestReport) -> io::Result<()> {
     let mut output = io::stdout().lock();
     writeln!(
         output,
-        "Added {}, updated {}, unchanged {}, deleted 0, failed {}",
+        "Added {}, updated {}, unchanged {}, deleted 0, failed {}, chunks {}",
         report.added,
         report.updated,
         report.unchanged,
         report
             .failures
-            .len()
+            .len(),
+        report.chunks_written
     )?;
     output.flush()
 }
