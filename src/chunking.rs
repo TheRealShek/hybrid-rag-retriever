@@ -1287,7 +1287,11 @@ fn continuation_label(
     }
 }
 
-fn assemble_index_text(context_prefix: &str, code_language: Option<&str>, snippet: &str) -> String {
+pub(crate) fn assemble_index_text(
+    context_prefix: &str,
+    code_language: Option<&str>,
+    snippet: &str,
+) -> String {
     let mut text = String::new();
     if !context_prefix.is_empty() {
         text.push_str(context_prefix);
