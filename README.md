@@ -19,3 +19,14 @@ The command verifies the pinned tokenizer at `models/bge-small-en-v1.5/tokenizer
 - [Specification and roadmap](docs/SPEC.md)
 - [Architecture diagrams](docs/ARCHITECTURE.md)
 - [Glossary](docs/CONTEXT.md)
+
+## Test corpora
+
+`corpora/` holds Markdown documentation copied from upstream open-source projects solely for local ingestion, retrieval, and evaluation testing in `hrr`. Nothing else is done with them.
+
+| Folder | Upstream source | Commit | License | Files |
+|---|---|---|---|---:|
+| `corpora/rust-lang-book` | https://github.com/rust-lang/book | `c976903459e37407cfa6964530ea3469957b3549` | Apache-2.0 / MIT | 112 |
+| `corpora/rust-lang-reference` | https://github.com/rust-lang/reference | `e88e83147c199adbf35ebf3619278fb20d310037` | Apache-2.0 / MIT | 121 |
+| `corpora/rust-lang-cargo` | https://github.com/rust-lang/cargo | `6467ce41c65e55eaef372dbd8bb1ad48fc1988c0` | Apache-2.0 / MIT | 99 |
+| `corpora/tokio-rs-website` | https://github.com/tokio-rs/website | `71cdb3858fbb943843e8cf0e8baf547fe22180f7` | MIT | 19 |
