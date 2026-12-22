@@ -1,0 +1,1037 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::keyword::{KeywordError, KeywordIndex, corpus_fingerprint};
+
+/// Errors produced when loading evaluation configs/questions or running evaluation.
+#[derive(Debug, thiserror::Error)]
+pub enum EvalError {
+    #[error("invalid evaluation config or question: {0}")]
+    InvalidInput(String),
+    #[error("evaluation I/O: {0}")]
+    Filesystem(#[from] io::Error),
+    #[error("TOML config error: {0}")]
+    ConfigParse(#[from] toml::de::Error),
+    #[error("JSONL parse error on line {line}: {source}")]
+    JsonLine {
+        line: usize,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("SQLite: {0}")]
+    Database(#[from] rusqlite::Error),
+    #[error("{0}")]
+    Keyword(#[from] KeywordError),
+}
+
+/// Evaluation run configuration loaded from TOML (unknown keys are rejected).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvalConfig {
+    pub questions_path: PathBuf,
+    #[serde(default = "default_data_dir")]
+    pub data_dir: PathBuf,
+    #[serde(default = "default_candidate_limit")]
+    pub candidate_limit: usize,
+    #[serde(default = "default_result_limit")]
+    pub result_limit: usize,
+    #[serde(default = "default_modes")]
+    pub modes: Vec<String>,
+    #[serde(default = "default_split")]
+    pub split: String,
+}
+
+fn default_data_dir() -> PathBuf {
+    PathBuf::from(".hrr")
+}
+
+fn default_candidate_limit() -> usize {
+    50
+}
+
+fn default_result_limit() -> usize {
+    5
+}
+
+fn default_modes() -> Vec<String> {
+    vec!["bm25".to_owned()]
+}
+
+fn default_split() -> String {
+    "dev".to_owned()
+}
+
+impl EvalConfig {
+    /// Read and validate a TOML evaluation configuration file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read, contains unknown or malformed keys,
+    /// or specifies invalid limits, duplicate/unknown modes, or invalid split names.
+    pub fn from_file(path: &Path) -> Result<Self, EvalError> {
+        let content = fs::read_to_string(path)?;
+        let config: Self = toml::from_str(&content)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> Result<(), EvalError> {
+        if self.candidate_limit == 0 || self.candidate_limit > 200 {
+            return Err(EvalError::InvalidInput(
+                "candidate_limit must be between 1 and 200".into(),
+            ));
+        }
+        if self.result_limit == 0 || self.result_limit > self.candidate_limit {
+            return Err(EvalError::InvalidInput(
+                "result_limit must be between 1 and candidate_limit".into(),
+            ));
+        }
+        if self
+            .modes
+            .is_empty()
+        {
+            return Err(EvalError::InvalidInput(
+                "modes must contain at least one entry".into(),
+            ));
+        }
+        let mut seen_modes = HashSet::new();
+        for mode in &self.modes {
+            if !matches!(mode.as_str(), "bm25" | "vector" | "hybrid") {
+                return Err(EvalError::InvalidInput(format!(
+                    "unknown mode {mode:?}; expected bm25, vector, or hybrid"
+                )));
+            }
+            if !seen_modes.insert(mode.as_str()) {
+                return Err(EvalError::InvalidInput(format!("duplicate mode {mode:?}")));
+            }
+        }
+        if !matches!(
+            self.split
+                .as_str(),
+            "dev" | "held_out" | "all"
+        ) {
+            return Err(EvalError::InvalidInput(format!(
+                "split must be dev, held_out, or all (got {:?})",
+                self.split
+            )));
+        }
+
+        Ok(())
+    }
+}
+
+/// One labeled evaluation question stored as a single JSONL line.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvalQuestion {
+    pub id: String,
+    pub split: String,
+    pub category: String,
+    pub origin: String,
+    pub tenant: String,
+    #[serde(default)]
+    pub sources: Option<Vec<String>>,
+    pub question: String,
+    pub answerable: bool,
+    pub evidence: Vec<EvidenceSpan>,
+}
+
+/// One graded evidence byte range keyed to a specific document revision.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceSpan {
+    pub source: String,
+    pub path: String,
+    pub revision: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub grade: u8,
+}
+
+/// One ranked result used for metric calculation and regression inspection.
+#[derive(Clone, Debug, Serialize)]
+pub struct RankedSpan {
+    pub source: String,
+    pub path: String,
+    pub revision: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub score: f32,
+}
+
+/// Per-question evaluation metrics before deduplication and token packing.
+#[derive(Clone, Debug, Serialize)]
+pub struct QuestionMetrics {
+    pub id: String,
+    pub category: String,
+    pub answerable: bool,
+    pub eligible_spans: usize,
+    pub covered_spans: usize,
+    pub recall_at_k: Option<f64>,
+    pub hit_at_k: Option<f64>,
+    pub mrr: Option<f64>,
+    pub ndcg_at_k: Option<f64>,
+    pub duplicate_slots: usize,
+    pub returned_count: usize,
+    pub top_score: Option<f32>,
+    pub latency_ms: f64,
+    pub candidates: Vec<RankedSpan>,
+}
+
+/// Aggregate evaluation summary for one retrieval mode.
+#[derive(Clone, Debug, Serialize)]
+pub struct ModeReport {
+    pub mode: String,
+    pub status: String,
+    pub question_count: usize,
+    pub answerable_count: usize,
+    pub ndcg_denominator: usize,
+    pub ndcg_excluded_zero_ideal: usize,
+    pub unanswerable_count: usize,
+    pub unanswerable_returned: usize,
+    pub unanswerable_top_scores: Vec<f32>,
+    pub mean_recall_at_k: f64,
+    pub mean_hit_at_k: f64,
+    pub mean_mrr: f64,
+    pub mean_ndcg_at_k: f64,
+    pub total_duplicate_slots: usize,
+    pub p50_latency_ms: f64,
+    pub p95_latency_ms: f64,
+    pub by_category: BTreeMap<String, CategorySummary>,
+    pub per_question: Vec<QuestionMetrics>,
+}
+
+/// Per-category aggregate scores for exploratory reporting.
+#[derive(Clone, Debug, Serialize)]
+pub struct CategorySummary {
+    pub count: usize,
+    pub mean_recall_at_k: Option<f64>,
+    pub mean_hit_at_k: Option<f64>,
+    pub mean_mrr: Option<f64>,
+    pub mean_ndcg_at_k: Option<f64>,
+}
+
+/// Full report returned by [`run_eval`].
+#[derive(Clone, Debug, Serialize)]
+pub struct EvalReport {
+    pub split: String,
+    pub result_limit: usize,
+    pub candidate_limit: usize,
+    pub corpus_fingerprint: String,
+    pub questions_blake3: String,
+    pub hardware: String,
+    pub keyword_index_bytes: Option<u64>,
+    pub modes: Vec<ModeReport>,
+}
+
+type DocRevisionKey<'a> = (&'a str, &'a str, &'a str);
+type RangeMap<'a> = HashMap<DocRevisionKey<'a>, Vec<(usize, usize)>>;
+
+/// Load and validate all JSONL questions from `path`.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read, any line fails JSON parsing, or any
+/// question violates the schema rules in `docs/SPEC.md` (duplicate ID, missing revision,
+/// invalid range, repeated label, empty explicit sources, or answerable without in-scope
+/// evidence with grade >= 2).
+pub fn load_questions(path: &Path) -> Result<Vec<EvalQuestion>, EvalError> {
+    let content = fs::read_to_string(path)?;
+    let mut questions = Vec::new();
+    let mut seen_ids = HashSet::new();
+
+    for (line_index, line) in content
+        .lines()
+        .enumerate()
+    {
+        if line
+            .trim()
+            .is_empty()
+        {
+            continue;
+        }
+        let line_number = line_index + 1;
+        let mut question: EvalQuestion =
+            serde_json::from_str(line).map_err(|source| EvalError::JsonLine {
+                line: line_number,
+                source,
+            })?;
+        // Canonicalize revision hex to lowercase before duplicate and corpus checks.
+        for span in &mut question.evidence {
+            span.revision = span
+                .revision
+                .to_ascii_lowercase();
+        }
+        validate_question(&question, &mut seen_ids, line_number)?;
+        questions.push(question);
+    }
+
+    Ok(questions)
+}
+
+fn validate_question(
+    question: &EvalQuestion,
+    seen_ids: &mut HashSet<String>,
+    line: usize,
+) -> Result<(), EvalError> {
+    let invalid = |msg: String| EvalError::InvalidInput(format!("line {line}: {msg}"));
+    if question
+        .id
+        .trim()
+        .is_empty()
+    {
+        return Err(invalid("question id must not be blank".into()));
+    }
+    if !seen_ids.insert(
+        question
+            .id
+            .clone(),
+    ) {
+        return Err(invalid(format!("duplicate question id {:?}", question.id)));
+    }
+    if !matches!(
+        question
+            .split
+            .as_str(),
+        "dev" | "held_out"
+    ) {
+        return Err(invalid(format!(
+            "split must be dev or held_out (got {:?})",
+            question.split
+        )));
+    }
+    if question
+        .tenant
+        .trim()
+        .is_empty()
+    {
+        return Err(invalid("tenant must not be blank".into()));
+    }
+    if question
+        .question
+        .trim()
+        .is_empty()
+    {
+        return Err(invalid("question text must not be blank".into()));
+    }
+    if matches!(&question.sources, Some(list) if list.is_empty()) {
+        return Err(invalid("explicit sources list must not be empty".into()));
+    }
+
+    let mut seen_labels = HashSet::new();
+    let mut has_in_scope_eligible = false;
+    for span in &question.evidence {
+        if span
+            .source
+            .trim()
+            .is_empty()
+            || span
+                .path
+                .trim()
+                .is_empty()
+        {
+            return Err(invalid("evidence source and path must not be blank".into()));
+        }
+        if !is_valid_blake3_hex(&span.revision) {
+            return Err(invalid(format!(
+                "evidence revision must be 64 hex chars (got {:?})",
+                span.revision
+            )));
+        }
+        if span.start_byte >= span.end_byte {
+            return Err(invalid(format!(
+                "invalid evidence range {}..{}",
+                span.start_byte, span.end_byte
+            )));
+        }
+        if span.grade > 3 {
+            return Err(invalid(format!(
+                "evidence grade must be 0..=3 (got {})",
+                span.grade
+            )));
+        }
+        let label_key = (
+            span.source
+                .as_str(),
+            span.path
+                .as_str(),
+            span.revision
+                .as_str(),
+            span.start_byte,
+            span.end_byte,
+        );
+        if !seen_labels.insert(label_key) {
+            return Err(invalid(format!(
+                "duplicate evidence label {}/{}:{}..{}",
+                span.source, span.path, span.start_byte, span.end_byte
+            )));
+        }
+        if span.grade >= 2 && is_source_allowed(question, &span.source) {
+            has_in_scope_eligible = true;
+        }
+    }
+
+    if question.answerable && !has_in_scope_eligible {
+        return Err(invalid(format!(
+            "answerable question {:?} has no in-scope evidence span with grade >= 2",
+            question.id
+        )));
+    }
+
+    Ok(())
+}
+
+fn validate_evidence_against_sqlite(
+    connection: &Connection,
+    questions: &[EvalQuestion],
+) -> Result<(), EvalError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT revision, original FROM documents
+         WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3",
+    )?;
+    for question in questions {
+        for span in &question.evidence {
+            let row: Option<(Vec<u8>, Vec<u8>)> = statement
+                .query_row(
+                    rusqlite::params![&question.tenant, &span.source, &span.path],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((stored_rev, original)) = row else {
+                return Err(EvalError::InvalidInput(format!(
+                    "question {:?}: evidence document {}/{}/{} not found in corpus",
+                    question.id, question.tenant, span.source, span.path
+                )));
+            };
+            let rev_hash: blake3::Hash = span
+                .revision
+                .parse()
+                .map_err(|_| {
+                    EvalError::InvalidInput(format!(
+                        "question {:?}: invalid revision hex {:?}",
+                        question.id, span.revision
+                    ))
+                })?;
+            if stored_rev.as_slice() != rev_hash.as_bytes() {
+                return Err(EvalError::InvalidInput(format!(
+                    "question {:?}: revision mismatch for {}/{}/{}",
+                    question.id, question.tenant, span.source, span.path
+                )));
+            }
+            let text = std::str::from_utf8(&original).map_err(|error| {
+                EvalError::InvalidInput(format!(
+                    "question {:?}: document {}/{}/{} is not valid UTF-8: {error}",
+                    question.id, question.tenant, span.source, span.path
+                ))
+            })?;
+            if span.end_byte > text.len()
+                || !text.is_char_boundary(span.start_byte)
+                || !text.is_char_boundary(span.end_byte)
+            {
+                return Err(EvalError::InvalidInput(format!(
+                    "question {:?}: range {}..{} out of bounds or not UTF-8 aligned for {}/{}",
+                    question.id, span.start_byte, span.end_byte, span.source, span.path
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn is_source_allowed(question: &EvalQuestion, source: &str) -> bool {
+    match &question.sources {
+        None => true,
+        Some(allowed) => allowed
+            .iter()
+            .any(|entry| entry == source),
+    }
+}
+
+fn is_valid_blake3_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Score one question against its ranked candidate list and the eligible corpus chunk
+/// grades (used to compute ideal DCG for nDCG@k). Only evidence inside `question.sources`
+/// participates in Recall@k, Hit@k, MRR, and nDCG@k.
+pub fn score_question(
+    question: &EvalQuestion,
+    candidates: &[RankedSpan],
+    corpus_chunk_grades: &[u8],
+    result_limit: usize,
+) -> QuestionMetrics {
+    let top_k = &candidates[..candidates
+        .len()
+        .min(result_limit)];
+    let duplicate_slots = count_duplicate_slots(top_k);
+    let top_score = top_k
+        .first()
+        .map(|span| span.score);
+
+    if !question.answerable {
+        return QuestionMetrics {
+            id: question
+                .id
+                .clone(),
+            category: question
+                .category
+                .clone(),
+            answerable: false,
+            eligible_spans: 0,
+            covered_spans: 0,
+            recall_at_k: None,
+            hit_at_k: None,
+            mrr: None,
+            ndcg_at_k: None,
+            duplicate_slots,
+            returned_count: top_k.len(),
+            top_score,
+            latency_ms: 0.0,
+            candidates: candidates.to_vec(),
+        };
+    }
+
+    let in_scope_evidence: Vec<&EvidenceSpan> = question
+        .evidence
+        .iter()
+        .filter(|span| is_source_allowed(question, &span.source))
+        .collect();
+    let eligible: Vec<&EvidenceSpan> = in_scope_evidence
+        .iter()
+        .copied()
+        .filter(|span| span.grade >= 2)
+        .collect();
+
+    // Compute Recall@k and Hit@k over the union of ranges from the top-k results per revision.
+    let mut top_k_ranges: RangeMap<'_> = HashMap::new();
+    for hit in top_k {
+        top_k_ranges
+            .entry((&hit.source, &hit.path, &hit.revision))
+            .or_default()
+            .push((hit.start_byte, hit.end_byte));
+    }
+    for ranges in top_k_ranges.values_mut() {
+        merge_intervals(ranges);
+    }
+
+    let covered_spans = eligible
+        .iter()
+        .filter(|span| is_span_covered(span, &top_k_ranges))
+        .count();
+    let recall_at_k = if eligible.is_empty() {
+        0.0
+    } else {
+        covered_spans as f64 / eligible.len() as f64
+    };
+    let hit_at_k = if covered_spans > 0 { 1.0 } else { 0.0 };
+
+    // Compute evidence-completion MRR across the full candidate list.
+    let mrr = compute_completion_mrr(&eligible, candidates);
+
+    // Compute nDCG@k using each individual chunk's highest fully contained in-scope span grade.
+    let ideal_dcg = compute_ideal_dcg(corpus_chunk_grades, result_limit);
+    let ndcg_at_k = if ideal_dcg == 0.0 {
+        None
+    } else {
+        let mut dcg = 0.0;
+        for (index, hit) in top_k
+            .iter()
+            .enumerate()
+        {
+            let grade = chunk_grade(hit, &in_scope_evidence);
+            if grade > 0 {
+                dcg += dcg_gain(grade) / ((index as f64 + 2.0).log2());
+            }
+        }
+        Some(dcg / ideal_dcg)
+    };
+
+    QuestionMetrics {
+        id: question
+            .id
+            .clone(),
+        category: question
+            .category
+            .clone(),
+        answerable: true,
+        eligible_spans: eligible.len(),
+        covered_spans,
+        recall_at_k: Some(recall_at_k),
+        hit_at_k: Some(hit_at_k),
+        mrr: Some(mrr),
+        ndcg_at_k,
+        duplicate_slots,
+        returned_count: top_k.len(),
+        top_score,
+        latency_ms: 0.0,
+        candidates: candidates.to_vec(),
+    }
+}
+
+fn compute_completion_mrr(eligible: &[&EvidenceSpan], candidates: &[RankedSpan]) -> f64 {
+    let mut accumulated: RangeMap<'_> = HashMap::new();
+    for (index, hit) in candidates
+        .iter()
+        .enumerate()
+    {
+        let entry = accumulated
+            .entry((&hit.source, &hit.path, &hit.revision))
+            .or_default();
+        entry.push((hit.start_byte, hit.end_byte));
+        merge_intervals(entry);
+
+        if eligible
+            .iter()
+            .any(|span| is_span_covered(span, &accumulated))
+        {
+            return 1.0 / (index as f64 + 1.0);
+        }
+    }
+
+    0.0
+}
+
+fn merge_intervals(ranges: &mut Vec<(usize, usize)>) {
+    if ranges.len() <= 1 {
+        return;
+    }
+    ranges.sort_unstable();
+    let mut write = 0;
+    for read in 1..ranges.len() {
+        if ranges[read].0 <= ranges[write].1 {
+            ranges[write].1 = ranges[write]
+                .1
+                .max(ranges[read].1);
+        } else {
+            write += 1;
+            ranges[write] = ranges[read];
+        }
+    }
+    ranges.truncate(write + 1);
+}
+
+fn is_span_covered(span: &EvidenceSpan, merged: &RangeMap<'_>) -> bool {
+    let key = (
+        span.source
+            .as_str(),
+        span.path
+            .as_str(),
+        span.revision
+            .as_str(),
+    );
+    let Some(intervals) = merged.get(&key) else {
+        return false;
+    };
+    intervals
+        .iter()
+        .any(|&(start, end)| start <= span.start_byte && span.end_byte <= end)
+}
+
+fn chunk_grade(hit: &RankedSpan, evidence: &[&EvidenceSpan]) -> u8 {
+    evidence
+        .iter()
+        .filter(|span| {
+            span.source == hit.source
+                && span.path == hit.path
+                && span.revision == hit.revision
+                && hit.start_byte <= span.start_byte
+                && span.end_byte <= hit.end_byte
+        })
+        .map(|span| span.grade)
+        .max()
+        .unwrap_or(0)
+}
+
+fn dcg_gain(grade: u8) -> f64 {
+    ((1u32 << grade) - 1) as f64
+}
+
+fn compute_ideal_dcg(corpus_chunk_grades: &[u8], limit: usize) -> f64 {
+    let mut sorted: Vec<u8> = corpus_chunk_grades
+        .iter()
+        .copied()
+        .filter(|&grade| grade > 0)
+        .collect();
+    sorted.sort_unstable_by(|left, right| right.cmp(left));
+    sorted.truncate(limit);
+
+    let mut idcg = 0.0;
+    for (index, grade) in sorted
+        .into_iter()
+        .enumerate()
+    {
+        idcg += dcg_gain(grade) / ((index as f64 + 2.0).log2());
+    }
+    idcg
+}
+
+fn count_duplicate_slots(hits: &[RankedSpan]) -> usize {
+    let mut seen = HashSet::new();
+    let mut duplicates = 0;
+    for hit in hits {
+        let key = (
+            hit.source
+                .as_str(),
+            hit.path
+                .as_str(),
+            hit.revision
+                .as_str(),
+            hit.start_byte,
+            hit.end_byte,
+        );
+        if !seen.insert(key) {
+            duplicates += 1;
+        }
+    }
+    duplicates
+}
+
+/// Run evaluation according to `config` without loading ONNX. Modes not yet built
+/// (`vector`, `hybrid`) are reported explicitly as unavailable.
+///
+/// # Errors
+///
+/// Returns an error if config/questions are invalid, evidence spans fail SQLite
+/// verification, or BM25 search fails.
+pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
+    // Phase 1: load, hash, and validate questions and corpus snapshot.
+    config.validate()?;
+    let questions_bytes = fs::read(&config.questions_path)?;
+    let questions_blake3 = blake3::hash(&questions_bytes)
+        .to_hex()
+        .to_string();
+    let all_questions = load_questions(&config.questions_path)?;
+    let questions: Vec<EvalQuestion> = all_questions
+        .into_iter()
+        .filter(|question| config.split == "all" || question.split == config.split)
+        .collect();
+
+    let connection = Connection::open_with_flags(
+        config
+            .data_dir
+            .join("corpus.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    validate_evidence_against_sqlite(&connection, &questions)?;
+    let corpus_digest = corpus_fingerprint(&connection)?;
+
+    // Phase 2: evaluate each requested mode (marking unbuilt backends explicitly).
+    let mut keyword_index_bytes = None;
+    let mut mode_reports = Vec::with_capacity(
+        config
+            .modes
+            .len(),
+    );
+    for mode in &config.modes {
+        if mode != "bm25" {
+            mode_reports.push(ModeReport {
+                mode: mode.clone(),
+                status: "unavailable".to_owned(),
+                question_count: 0,
+                answerable_count: 0,
+                ndcg_denominator: 0,
+                ndcg_excluded_zero_ideal: 0,
+                unanswerable_count: 0,
+                unanswerable_returned: 0,
+                unanswerable_top_scores: Vec::new(),
+                mean_recall_at_k: 0.0,
+                mean_hit_at_k: 0.0,
+                mean_mrr: 0.0,
+                mean_ndcg_at_k: 0.0,
+                total_duplicate_slots: 0,
+                p50_latency_ms: 0.0,
+                p95_latency_ms: 0.0,
+                by_category: BTreeMap::new(),
+                per_question: Vec::new(),
+            });
+            continue;
+        }
+
+        let index = if KeywordIndex::is_up_to_date(&config.data_dir)? {
+            KeywordIndex::open(&config.data_dir)?
+        } else {
+            KeywordIndex::build_from_sqlite(&config.data_dir)?
+        };
+        keyword_index_bytes = KeywordIndex::index_dir_bytes(&config.data_dir).ok();
+
+        let per_question = evaluate_bm25_questions(&index, &connection, &questions, config)?;
+        mode_reports.push(aggregate_mode_report("bm25", per_question));
+    }
+
+    // Phase 3: return report with reproducibility metadata.
+    Ok(EvalReport {
+        split: config
+            .split
+            .clone(),
+        result_limit: config.result_limit,
+        candidate_limit: config.candidate_limit,
+        corpus_fingerprint: corpus_digest,
+        questions_blake3,
+        hardware: format!(
+            "{}/{} ({} threads)",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+        ),
+        keyword_index_bytes,
+        modes: mode_reports,
+    })
+}
+
+fn evaluate_bm25_questions(
+    index: &KeywordIndex,
+    connection: &Connection,
+    questions: &[EvalQuestion],
+    config: &EvalConfig,
+) -> Result<Vec<QuestionMetrics>, EvalError> {
+    let mut per_question = Vec::with_capacity(questions.len());
+    for question in questions {
+        let source_refs: Option<Vec<&str>> = question
+            .sources
+            .as_ref()
+            .map(|list| {
+                list.iter()
+                    .map(String::as_str)
+                    .collect()
+            });
+        let started = Instant::now();
+        let hits = index.search(
+            &question.question,
+            &question.tenant,
+            source_refs.as_deref(),
+            config.candidate_limit,
+        )?;
+        let latency_ms = started
+            .elapsed()
+            .as_secs_f64()
+            * 1000.0;
+
+        let candidates: Vec<RankedSpan> = hits
+            .into_iter()
+            .map(|hit| RankedSpan {
+                source: hit.source_id,
+                path: hit.relative_path,
+                revision: blake3::Hash::from_bytes(hit.revision)
+                    .to_hex()
+                    .to_string(),
+                start_byte: hit.start_byte,
+                end_byte: hit.end_byte,
+                score: hit.score,
+            })
+            .collect();
+        let corpus_grades = if question.answerable {
+            load_corpus_chunk_grades(connection, question)?
+        } else {
+            Vec::new()
+        };
+        let mut metrics =
+            score_question(question, &candidates, &corpus_grades, config.result_limit);
+        metrics.latency_ms = latency_ms;
+        per_question.push(metrics);
+    }
+
+    Ok(per_question)
+}
+
+fn load_corpus_chunk_grades(
+    connection: &Connection,
+    question: &EvalQuestion,
+) -> Result<Vec<u8>, EvalError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT start_byte, end_byte FROM chunks
+         WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4",
+    )?;
+    let mut grades = Vec::new();
+    let mut seen_chunks = HashSet::new();
+
+    // Group in-scope evidence spans by document revision so each document is queried once.
+    let mut by_doc: HashMap<DocRevisionKey<'_>, Vec<&EvidenceSpan>> = HashMap::new();
+    for span in &question.evidence {
+        if !is_source_allowed(question, &span.source) {
+            continue;
+        }
+        by_doc
+            .entry((&span.source, &span.path, &span.revision))
+            .or_default()
+            .push(span);
+    }
+
+    for ((source, path, rev_hex), spans) in by_doc {
+        let Ok(rev_hash) = rev_hex.parse::<blake3::Hash>() else {
+            continue;
+        };
+        let mut rows = statement.query(rusqlite::params![
+            &question.tenant,
+            source,
+            path,
+            rev_hash
+                .as_bytes()
+                .as_slice()
+        ])?;
+        while let Some(row) = rows.next()? {
+            let start = row.get::<_, i64>(0)? as usize;
+            let end = row.get::<_, i64>(1)? as usize;
+            if !seen_chunks.insert((source, path, rev_hex, start, end)) {
+                continue;
+            }
+            let max_grade = spans
+                .iter()
+                .filter(|span| start <= span.start_byte && span.end_byte <= end)
+                .map(|span| span.grade)
+                .max()
+                .unwrap_or(0);
+            if max_grade > 0 {
+                grades.push(max_grade);
+            }
+        }
+    }
+
+    Ok(grades)
+}
+
+fn aggregate_mode_report(mode: &str, per_question: Vec<QuestionMetrics>) -> ModeReport {
+    let mut answerable_count = 0usize;
+    let mut ndcg_denominator = 0usize;
+    let mut ndcg_excluded_zero_ideal = 0usize;
+    let mut unanswerable_count = 0usize;
+    let mut unanswerable_returned = 0usize;
+    let mut unanswerable_top_scores = Vec::new();
+    let mut recall_sum = 0.0;
+    let mut hit_sum = 0.0;
+    let mut mrr_sum = 0.0;
+    let mut ndcg_sum = 0.0;
+    let mut total_duplicate_slots = 0usize;
+    let mut latencies: Vec<f64> = per_question
+        .iter()
+        .map(|item| item.latency_ms)
+        .collect();
+    latencies.sort_by(f64::total_cmp);
+
+    let mut category_buckets: BTreeMap<String, Vec<&QuestionMetrics>> = BTreeMap::new();
+    for item in &per_question {
+        category_buckets
+            .entry(
+                item.category
+                    .clone(),
+            )
+            .or_default()
+            .push(item);
+        total_duplicate_slots += item.duplicate_slots;
+
+        if item.answerable {
+            answerable_count += 1;
+            recall_sum += item
+                .recall_at_k
+                .unwrap_or(0.0);
+            hit_sum += item
+                .hit_at_k
+                .unwrap_or(0.0);
+            mrr_sum += item
+                .mrr
+                .unwrap_or(0.0);
+            if let Some(ndcg) = item.ndcg_at_k {
+                ndcg_sum += ndcg;
+                ndcg_denominator += 1;
+            } else {
+                ndcg_excluded_zero_ideal += 1;
+            }
+        } else {
+            unanswerable_count += 1;
+            if item.returned_count > 0 {
+                unanswerable_returned += 1;
+                if let Some(score) = item.top_score {
+                    unanswerable_top_scores.push(score);
+                }
+            }
+        }
+    }
+
+    let mut by_category = BTreeMap::new();
+    for (category, items) in category_buckets {
+        let count = items.len();
+        let answerable_items: Vec<_> = items
+            .iter()
+            .filter(|item| item.answerable)
+            .collect();
+        let ndcg_scores: Vec<f64> = answerable_items
+            .iter()
+            .filter_map(|item| item.ndcg_at_k)
+            .collect();
+        by_category.insert(
+            category,
+            CategorySummary {
+                count,
+                mean_recall_at_k: (!answerable_items.is_empty()).then(|| {
+                    answerable_items
+                        .iter()
+                        .filter_map(|item| item.recall_at_k)
+                        .sum::<f64>()
+                        / answerable_items.len() as f64
+                }),
+                mean_hit_at_k: (!answerable_items.is_empty()).then(|| {
+                    answerable_items
+                        .iter()
+                        .filter_map(|item| item.hit_at_k)
+                        .sum::<f64>()
+                        / answerable_items.len() as f64
+                }),
+                mean_mrr: (!answerable_items.is_empty()).then(|| {
+                    answerable_items
+                        .iter()
+                        .filter_map(|item| item.mrr)
+                        .sum::<f64>()
+                        / answerable_items.len() as f64
+                }),
+                mean_ndcg_at_k: (!ndcg_scores.is_empty()).then(|| {
+                    ndcg_scores
+                        .iter()
+                        .sum::<f64>()
+                        / ndcg_scores.len() as f64
+                }),
+            },
+        );
+    }
+
+    let mean = |sum: f64, denom: usize| if denom == 0 { 0.0 } else { sum / denom as f64 };
+    ModeReport {
+        mode: mode.to_owned(),
+        status: "ok".to_owned(),
+        question_count: per_question.len(),
+        answerable_count,
+        ndcg_denominator,
+        ndcg_excluded_zero_ideal,
+        unanswerable_count,
+        unanswerable_returned,
+        unanswerable_top_scores,
+        mean_recall_at_k: mean(recall_sum, answerable_count),
+        mean_hit_at_k: mean(hit_sum, answerable_count),
+        mean_mrr: mean(mrr_sum, answerable_count),
+        mean_ndcg_at_k: mean(ndcg_sum, ndcg_denominator),
+        total_duplicate_slots,
+        p50_latency_ms: percentile(&latencies, 0.50),
+        p95_latency_ms: percentile(&latencies, 0.95),
+        by_category,
+        per_question,
+    }
+}
+
+fn percentile(sorted: &[f64], fraction: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let rank = ((sorted.len() as f64) * fraction).ceil() as usize;
+    let index = rank
+        .saturating_sub(1)
+        .min(sorted.len() - 1);
+    sorted[index]
+}

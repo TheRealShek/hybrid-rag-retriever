@@ -1,7 +1,6 @@
 mod files;
 mod store;
 
-use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -29,59 +28,20 @@ pub struct DocumentFailure {
 }
 
 /// An error that prevented the import from committing.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum IngestError {
+    #[error("{0}")]
     InvalidInput(String),
-    Discovery(DiscoveryError),
-    Chunking(ChunkError),
-    Filesystem(io::Error),
+    #[error("{0}")]
+    Discovery(#[source] DiscoveryError),
+    #[error("{0}")]
+    Chunking(#[from] ChunkError),
+    #[error("{0}")]
+    Filesystem(#[from] io::Error),
+    #[error("source changed during import at {0:?}")]
     SourceChanged(PathBuf),
-    Database(rusqlite::Error),
-}
-
-impl fmt::Display for IngestError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidInput(message) => formatter.write_str(message),
-            Self::Discovery(error) => error.fmt(formatter),
-            Self::Chunking(error) => error.fmt(formatter),
-            Self::Filesystem(error) => error.fmt(formatter),
-            Self::SourceChanged(path) => {
-                write!(formatter, "source changed during import at {path:?}")
-            }
-            Self::Database(error) => write!(formatter, "SQLite: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for IngestError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Discovery(error) => Some(error),
-            Self::Chunking(error) => Some(error),
-            Self::Filesystem(error) => Some(error),
-            Self::Database(error) => Some(error),
-            Self::InvalidInput(_) | Self::SourceChanged(_) => None,
-        }
-    }
-}
-
-impl From<io::Error> for IngestError {
-    fn from(error: io::Error) -> Self {
-        Self::Filesystem(error)
-    }
-}
-
-impl From<rusqlite::Error> for IngestError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Database(error)
-    }
-}
-
-impl From<ChunkError> for IngestError {
-    fn from(error: ChunkError) -> Self {
-        Self::Chunking(error)
-    }
+    #[error("SQLite: {0}")]
+    Database(#[from] rusqlite::Error),
 }
 
 /// Import original document bytes and their chunks using the default pinned BGE tokenizer.

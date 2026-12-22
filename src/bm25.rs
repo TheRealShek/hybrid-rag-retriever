@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 /// Default BM25 term-frequency saturation parameter (matches Tantivy's `BM25Weight`).
@@ -159,7 +159,7 @@ impl ReferenceBm25 {
             return Vec::new();
         }
 
-        let distinct_terms: HashSet<String> = tokenize_simple(query)
+        let distinct_terms: BTreeSet<String> = tokenize_simple(query)
             .into_iter()
             .collect();
         if distinct_terms.is_empty() {
@@ -198,41 +198,32 @@ impl ReferenceBm25 {
         }
 
         hits.sort_by(|left, right| {
-            right
-                .score
-                .total_cmp(&left.score)
-                .then_with(|| {
-                    let left_entry = &self.entries[left.document_index];
-                    let right_entry = &self.entries[right.document_index];
+            let left_entry = &self.entries[left.document_index];
+            let right_entry = &self.entries[right.document_index];
+            compare_ranked_hits(
+                (
+                    left.score,
+                    &left_entry.source_id,
+                    &left_entry.relative_path,
                     left_entry
-                        .source_id
-                        .cmp(&right_entry.source_id)
-                        .then_with(|| {
-                            left_entry
-                                .relative_path
-                                .cmp(&right_entry.relative_path)
-                        })
-                        .then_with(|| {
-                            left_entry
-                                .range
-                                .start
-                                .cmp(
-                                    &right_entry
-                                        .range
-                                        .start,
-                                )
-                        })
-                        .then_with(|| {
-                            left_entry
-                                .range
-                                .end
-                                .cmp(
-                                    &right_entry
-                                        .range
-                                        .end,
-                                )
-                        })
-                })
+                        .range
+                        .start,
+                    left_entry
+                        .range
+                        .end,
+                ),
+                (
+                    right.score,
+                    &right_entry.source_id,
+                    &right_entry.relative_path,
+                    right_entry
+                        .range
+                        .start,
+                    right_entry
+                        .range
+                        .end,
+                ),
+            )
         });
         hits.truncate(limit);
         hits
@@ -271,6 +262,33 @@ fn is_eligible(entry: &IndexedEntry, tenant_id: &str, sources: Option<&[&str]>) 
                 .as_str(),
         ),
     }
+}
+
+/// Shared deterministic ranking order from `docs/SPEC.md`: descending score, then
+/// ascending source ID, relative path, start byte, and end byte.
+pub(crate) fn compare_ranked_hits(
+    left: (f32, &str, &str, usize, usize),
+    right: (f32, &str, &str, usize, usize),
+) -> std::cmp::Ordering {
+    right
+        .0
+        .total_cmp(&left.0)
+        .then_with(|| {
+            left.1
+                .cmp(right.1)
+        })
+        .then_with(|| {
+            left.2
+                .cmp(right.2)
+        })
+        .then_with(|| {
+            left.3
+                .cmp(&right.3)
+        })
+        .then_with(|| {
+            left.4
+                .cmp(&right.4)
+        })
 }
 
 /// Simple lowercase tokenizer matching Tantivy's `SimpleTokenizer` + `LowerCaser` policy:

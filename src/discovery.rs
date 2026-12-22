@@ -1,5 +1,4 @@
 use std::ffi::OsStr;
-use std::fmt;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -17,30 +16,14 @@ pub struct DiscoveredSource {
 }
 
 /// A source scan that could not be completed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum DiscoveryError {
     /// The root could not be resolved or an entry could not be inspected.
+    #[error("cannot scan {path:?}: {source}")]
     Io { path: PathBuf, source: io::Error },
     /// An eligible file's relative path cannot be represented as UTF-8.
+    #[error("document path is not UTF-8: {0:?}")]
     NonUtf8Path(PathBuf),
-}
-
-impl fmt::Display for DiscoveryError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io { path, source } => write!(formatter, "cannot scan {path:?}: {source}"),
-            Self::NonUtf8Path(path) => write!(formatter, "document path is not UTF-8: {path:?}"),
-        }
-    }
-}
-
-impl std::error::Error for DiscoveryError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            Self::NonUtf8Path(_) => None,
-        }
-    }
 }
 
 /// Discover regular `.md` and `.txt` files, skipping `.git` entries and child symlinks.

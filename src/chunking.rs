@@ -1,4 +1,3 @@
-use std::fmt;
 use std::fs;
 use std::io;
 use std::ops::Range;
@@ -71,62 +70,25 @@ impl Chunk {
 }
 
 /// Errors produced when loading a tokenizer or chunking a document.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ChunkError {
-    Io(io::Error),
+    #[error("tokenizer I/O: {0}")]
+    Io(#[source] io::Error),
+    #[error("tokenizer: {0}")]
     Tokenizer(String),
+    #[error("tokenizer digest mismatch for {path}: expected {expected}, got {actual}")]
     DigestMismatch {
         path: String,
         expected: String,
         actual: String,
     },
+    #[error("chunk token limit must be at least 16, got {0}")]
     InvalidLimit(usize),
+    #[error("chunk requires {actual_tokens} tokens, exceeding limit of {max_tokens}")]
     TokenLimitExceeded {
         max_tokens: usize,
         actual_tokens: usize,
     },
-}
-
-impl fmt::Display for ChunkError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(error) => write!(formatter, "tokenizer I/O: {error}"),
-            Self::Tokenizer(message) => write!(formatter, "tokenizer: {message}"),
-            Self::DigestMismatch {
-                path,
-                expected,
-                actual,
-            } => write!(
-                formatter,
-                "tokenizer digest mismatch for {path}: expected {expected}, got {actual}"
-            ),
-            Self::InvalidLimit(limit) => {
-                write!(
-                    formatter,
-                    "chunk token limit must be at least 16, got {limit}"
-                )
-            }
-            Self::TokenLimitExceeded {
-                max_tokens,
-                actual_tokens,
-            } => write!(
-                formatter,
-                "chunk requires {actual_tokens} tokens, exceeding limit of {max_tokens}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ChunkError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(error) => Some(error),
-            Self::Tokenizer(_)
-            | Self::DigestMismatch { .. }
-            | Self::InvalidLimit(_)
-            | Self::TokenLimitExceeded { .. } => None,
-        }
-    }
 }
 
 /// Structure-aware document chunker backed by a pinned Hugging Face tokenizer.

@@ -1,0 +1,6 @@
+questions_path = "evals/questions.jsonl"
+data_dir = ".hrr"
+candidate_limit = 50
+result_limit = 5
+modes = ["bm25", "vector", "hybrid"]
+split = "dev"

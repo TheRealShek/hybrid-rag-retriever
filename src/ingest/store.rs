@@ -1,4 +1,3 @@
-use std::fmt::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
@@ -263,32 +262,11 @@ pub(super) fn save_document_and_chunks(
 }
 
 fn encode_json_string_array(items: &[std::sync::Arc<str>]) -> String {
-    let mut output = String::from("[");
-    for (index, item) in items
+    let borrowed: Vec<&str> = items
         .iter()
-        .enumerate()
-    {
-        if index > 0 {
-            output.push(',');
-        }
-        output.push('"');
-        for ch in item.chars() {
-            match ch {
-                '"' => output.push_str("\\\""),
-                '\\' => output.push_str("\\\\"),
-                '\n' => output.push_str("\\n"),
-                '\r' => output.push_str("\\r"),
-                '\t' => output.push_str("\\t"),
-                c if (c as u32) < 0x20 => {
-                    let _ = write!(output, "\\u{:04x}", c as u32);
-                }
-                c => output.push(c),
-            }
-        }
-        output.push('"');
-    }
-    output.push(']');
-    output
+        .map(AsRef::as_ref)
+        .collect();
+    serde_json::to_string(&borrowed).expect("serializing &[&str] to JSON cannot fail")
 }
 
 #[cfg(test)]

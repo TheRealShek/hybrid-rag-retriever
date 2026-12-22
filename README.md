@@ -2,17 +2,29 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is complete. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, and stores chunk metadata and BLAKE3 input hashes. Phase 2 (keyword search and evaluation) is next.
+Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. Dense vector and hybrid search are planned.
 
 ## Try it
 
-From the repository root on Linux, import the project docs:
+From the repository root on Linux:
 
 ```sh
 cargo run --locked -- ingest ./docs --tenant demo --source project-docs
+cargo run --locked -- search "BM25" --tenant demo --source project-docs --explain
 ```
 
-The command verifies the pinned tokenizer at `models/bge-small-en-v1.5/tokenizer.json` and writes to `.hrr/corpus.sqlite3`. Run it again to see unchanged files counted without creating duplicate documents or chunks. Use `--data-dir` to choose a directory outside the source tree and `--tokenizer` to pass an alternate local `tokenizer.json`.
+To reproduce the Phase 2 baseline on the bundled test corpora, ingest both workspaces and run `eval`:
+
+```sh
+cargo run --locked -- ingest ./corpora/rust-lang-book --tenant workspace-a --source rust-book
+cargo run --locked -- ingest ./corpora/rust-lang-reference --tenant workspace-a --source rust-reference
+cargo run --locked -- ingest ./corpora/rust-lang-cargo --tenant workspace-a --source cargo-book
+cargo run --locked -- ingest ./corpora/rust-lang-book --tenant workspace-b --source rust-book
+cargo run --locked -- ingest ./corpora/tokio-rs-website --tenant workspace-b --source tokio-docs
+cargo run --locked -- eval --config experiments/baseline.toml
+```
+
+Use `--data-dir` to choose a directory outside the source tree, `--tokenizer` on `ingest` to pass an alternate local `tokenizer.json`, and `--json` for machine-readable output on stdout. Run `ingest` again to see unchanged files counted without creating duplicate documents or chunks. The draft questions in `evals/questions.jsonl` are marked `llm_draft_verified_offsets` until manually reviewed.
 
 ## Project docs
 

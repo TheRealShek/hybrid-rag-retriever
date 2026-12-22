@@ -1,6 +1,7 @@
 mod bm25;
 mod chunking;
 mod discovery;
+mod eval;
 mod ingest;
 mod keyword;
 mod parsing;
@@ -13,6 +14,10 @@ pub use chunking::{
     DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
 };
 pub use discovery::{DiscoveredSource, DiscoveryError, discover_source};
+pub use eval::{
+    CategorySummary, EvalConfig, EvalError, EvalQuestion, EvalReport, EvidenceSpan, ModeReport,
+    QuestionMetrics, RankedSpan, load_questions, run_eval, score_question,
+};
 pub use ingest::{DocumentFailure, IngestError, IngestReport, ingest, ingest_with_chunker};
 pub use keyword::{
     DEFAULT_CANDIDATE_LIMIT, KEYWORD_INDEX_DIR, KeywordDocument, KeywordError, KeywordHit,

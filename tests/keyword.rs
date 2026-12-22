@@ -232,3 +232,24 @@ fn rebuilds_from_sqlite_and_reopens_cleanly() {
     drop(connection);
     fs::remove_dir_all(fixture).unwrap();
 }
+
+#[test]
+fn build_refuses_to_replace_unrelated_keyword_index_dir() {
+    let fixture = temp_fixture("kw-refuse");
+    let root = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("doc.md"), "# Doc\n\nSome text.\n").unwrap();
+    ingest(&root, "ws-a", "book", &data_dir).unwrap();
+
+    let foreign_dir = data_dir.join(hrr::KEYWORD_INDEX_DIR);
+    fs::create_dir_all(&foreign_dir).unwrap();
+    let sentinel = foreign_dir.join("keep.txt");
+    fs::write(&sentinel, "do not delete").unwrap();
+
+    let error = KeywordIndex::build_from_sqlite(&data_dir);
+    assert!(matches!(error, Err(KeywordError::CorruptRecord(_))));
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "do not delete");
+
+    fs::remove_dir_all(fixture).unwrap();
+}
