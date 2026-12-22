@@ -37,9 +37,25 @@ flowchart TD
     Chunk --> Index["Index input: context prefix, optional code label and passage"]
 ```
 
+## Keyword search and evaluation (Phase 2)
+
+After a committed import, `hrr ingest` compares the BLAKE3 corpus fingerprint stored alongside `keyword-index/` against `corpus.sqlite3` and rebuilds the Tantivy index if stale or missing (serialized with `flock`, built from one read-only SQLite snapshot into a unique staging directory, verified, and exchanged atomically on Linux via `RENAME_EXCHANGE`). `hrr search` performs the same freshness check before applying mandatory tenant and optional source filters, and `src/bm25.rs` provides the in-memory reference BM25 scorer with deterministic tie-breaking. `hrr eval` hashes and parses `questions.jsonl` from a single read, reads evidence validation, the corpus fingerprint, and ideal DCG grades from one short SQLite snapshot before releasing the read transaction, then opens a pinned (`ReloadPolicy::Manual`) Tantivy reader, fingerprint, and directory size together under a shared publication lock (if stale, rebuilding and opening under the exclusive lock and returning `ConcurrentUpdate` if that post-rebuild fingerprint still differs from the SQLite snapshot). A copied data directory that omits `keyword-index.lock` needs a writable parent directory so the lock file can be created. Unavailable modes (`vector`, `hybrid`) are reported explicitly until Phases 3 and 4 land.
+
+```mermaid
+flowchart TD
+    DB["corpus.sqlite3 (one read snapshot)"] --> FP["Compute corpus BLAKE3 fingerprint"]
+    FP --> Check{"keyword-index/corpus.blake3 matches?"}
+    Check -->|No| Build["Lock, stage Tantivy index, verify, atomic exchange"]
+    Check -->|Yes| Open["Open Tantivy keyword-index"]
+    Build --> Open
+    Open --> Query["hrr search / hrr eval (tenant + optional source filter)"]
+    Query --> Score["Rank BM25 (ties broken deterministically)"]
+    Score --> Eval["Score Recall@5, Hit@5, MRR, nDCG@5 vs pinned SQLite grades"]
+```
+
 ## Planned hybrid search
 
-The planned hybrid path applies the same tenant and optional source scope to both rankings before either method takes its top results.
+The planned hybrid path (Phases 3 and 4) adds dense BGE vectors alongside the implemented BM25 path and applies the same tenant and optional source scope to both rankings before either method takes its top results. Immutable multi-generation publication lands in Phase 5.
 
 ```mermaid
 flowchart TD

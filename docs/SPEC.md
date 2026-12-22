@@ -224,9 +224,9 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 
 ### Phase 2. Keyword search and evaluation
 
-- [ ] Implement reference BM25 and Tantivy search with mandatory tenant and optional source filters.
-- [ ] Label 50 questions, reserve 15 and implement the evaluation metrics in `hrr eval`.
-- [ ] **Done** when hand-scored fixtures match, filters exclude out-of-scope results and the development baseline reproduces without ONNX.
+- [x] Implement reference BM25 and Tantivy search with mandatory tenant and optional source filters.
+- [ ] Label 50 questions, reserve 15 and implement the evaluation metrics in `hrr eval` (`hrr eval`, validation, and 50 draft questions marked `llm_draft_verified_offsets` are implemented; manual verification of the questions remains).
+- [ ] **Done** when hand-scored fixtures match, filters exclude out-of-scope results and the development baseline reproduces without ONNX (fixtures and baseline reproduction pass; manual verification of the 50 questions remains open).
 
 ### Phase 3. Embeddings and vector search
 
