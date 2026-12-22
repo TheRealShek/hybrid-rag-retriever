@@ -15,8 +15,8 @@ use tantivy::schema::{
 };
 use tantivy::tokenizer::{LowerCaser, SimpleTokenizer, TextAnalyzer};
 use tantivy::{
-    DocAddress, DocId, Index, IndexReader, IndexWriter, Score, SegmentReader, TantivyDocument,
-    TantivyError, Term,
+    DocAddress, DocId, Index, IndexReader, IndexWriter, ReloadPolicy, Score, SegmentReader,
+    TantivyDocument, TantivyError, Term,
 };
 
 use crate::bm25::compare_ranked_hits;
@@ -265,160 +265,39 @@ impl KeywordIndex {
     /// is invalid, an existing `keyword-index` is not a valid HRR index, or Tantivy fails
     /// to create, validate, or swap the index directory.
     pub fn build_from_sqlite(data_dir: &Path) -> Result<Self, KeywordError> {
-        // Serialize concurrent rebuilds so an older builder can never overwrite a newer one.
-        let lock_file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(data_dir.join(LOCK_FILE))?;
-        flock(&lock_file, FlockOperation::LockExclusive).map_err(io::Error::from)?;
-
-        let final_dir = data_dir.join(KEYWORD_INDEX_DIR);
-        if final_dir.exists() {
-            verify_hrr_index_dir(&final_dir)?;
-        }
-
-        let db_path = data_dir.join("corpus.sqlite3");
-        let mut connection = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        // Pin one read snapshot so the fingerprint and indexed chunks always agree.
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        let fingerprint = corpus_fingerprint(&transaction)?;
-
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let staging_dir = data_dir.join(format!(
-            "keyword-index.staging.{}.{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir(&staging_dir)?;
-
-        let build_result = (|| -> Result<(), KeywordError> {
-            let (schema, fields) = KeywordSchema::build();
-            let index = Index::create_in_dir(&staging_dir, schema)?;
-            register_tokenizer(&index);
-
-            let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
-            {
-                let mut doc_statement = transaction.prepare(
-                    "SELECT tenant_id, source_id, relative_path, revision, original
-                     FROM documents
-                     ORDER BY tenant_id, source_id, relative_path",
-                )?;
-                let mut chunk_statement = transaction.prepare_cached(
-                    "SELECT chunk_index, start_byte, end_byte, heading_path_json,
-                            context_prefix, code_language, token_count
-                     FROM chunks
-                     WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4
-                     ORDER BY chunk_index",
-                )?;
-
-                // Fetch each document's original bytes once instead of duplicating the blob per chunk.
-                let mut doc_rows = doc_statement.query([])?;
-                while let Some(doc_row) = doc_rows.next()? {
-                    let tenant_id: String = doc_row.get(0)?;
-                    let source_id: String = doc_row.get(1)?;
-                    let relative_path: String = doc_row.get(2)?;
-                    let revision_vec: Vec<u8> = doc_row.get(3)?;
-                    let revision: [u8; 32] = revision_vec
-                        .try_into()
-                        .map_err(|_| {
-                            KeywordError::CorruptRecord("revision must be 32 bytes".into())
-                        })?;
-                    let original: Vec<u8> = doc_row.get(4)?;
-
-                    let mut chunk_rows = chunk_statement.query(rusqlite::params![
-                        &tenant_id,
-                        &source_id,
-                        &relative_path,
-                        revision.as_slice(),
-                    ])?;
-                    while let Some(chunk_row) = chunk_rows.next()? {
-                        let chunk_index: i64 = chunk_row.get(0)?;
-                        let start_byte: i64 = chunk_row.get(1)?;
-                        let end_byte: i64 = chunk_row.get(2)?;
-                        let heading_path_json: String = chunk_row.get(3)?;
-                        let context_prefix: String = chunk_row.get(4)?;
-                        let code_language: Option<String> = chunk_row.get(5)?;
-                        let token_count: i64 = chunk_row.get(6)?;
-
-                        let start = usize::try_from(start_byte).map_err(|_| {
-                            KeywordError::CorruptRecord("negative start_byte".into())
-                        })?;
-                        let end = usize::try_from(end_byte)
-                            .map_err(|_| KeywordError::CorruptRecord("negative end_byte".into()))?;
-                        let slice = original.get(start..end).ok_or_else(|| {
-                            KeywordError::CorruptRecord(format!(
-                                "byte range {start}..{end} out of bounds for {source_id}/{relative_path}"
-                            ))
-                        })?;
-                        let passage = std::str::from_utf8(slice).map_err(|error| {
-                            KeywordError::CorruptRecord(format!(
-                                "invalid UTF-8 in {source_id}/{relative_path} {start}..{end}: {error}"
-                            ))
-                        })?;
-                        let index_text =
-                            assemble_index_text(&context_prefix, code_language.as_deref(), passage);
-
-                        writer.add_document(fields.to_document(&KeywordDocument {
-                            tenant_id: &tenant_id,
-                            source_id: &source_id,
-                            relative_path: &relative_path,
-                            revision,
-                            chunk_index: chunk_index as u64,
-                            range: start..end,
-                            heading_path_json: &heading_path_json,
-                            token_count: token_count as usize,
-                            index_text: &index_text,
-                        }))?;
-                    }
-                }
-            }
-            writer.commit()?;
-            drop(writer);
-            drop(index);
-            fs::write(staging_dir.join(FINGERPRINT_FILE), &fingerprint)?;
-            verify_hrr_index_dir(&staging_dir)?;
-            Ok(())
-        })();
-        drop(transaction);
-
-        if let Err(error) = build_result {
-            let _ = fs::remove_dir_all(&staging_dir);
-            return Err(error);
-        }
-
-        // Atomically exchange staging and live directories so readers never observe a gap;
-        // after exchange, `staging_dir` holds the retired HRR index and is removed.
-        if final_dir.exists() {
-            renameat_with(CWD, &staging_dir, CWD, &final_dir, RenameFlags::EXCHANGE).map_err(
-                |error| {
-                    let _ = fs::remove_dir_all(&staging_dir);
-                    io::Error::from(error)
-                },
-            )?;
-            let _ = fs::remove_dir_all(&staging_dir);
-        } else {
-            fs::rename(&staging_dir, &final_dir).inspect_err(|_| {
-                let _ = fs::remove_dir_all(&staging_dir);
-            })?;
-        }
-
+        let (lock_file, _fingerprint) = build_and_publish_locked(data_dir)?;
+        let built = Self::open_with_reload_policy(data_dir, ReloadPolicy::OnCommitWithDelay)?;
         drop(lock_file);
-        Self::open(data_dir)
+        Ok(built)
+    }
+
+    fn open_with_reload_policy(
+        data_dir: &Path,
+        policy: ReloadPolicy,
+    ) -> Result<Self, KeywordError> {
+        let index_dir = data_dir.join(KEYWORD_INDEX_DIR);
+        if !index_dir.is_dir() {
+            return Err(KeywordError::MissingIndex(index_dir));
+        }
+
+        let index = Index::open_in_dir(&index_dir)?;
+        register_tokenizer(&index);
+        let fields = KeywordSchema::from_schema(&index.schema())?;
+        let reader = index
+            .reader_builder()
+            .reload_policy(policy)
+            .try_into()?;
+        Ok(Self {
+            index,
+            reader,
+            fields,
+        })
     }
 
     /// Return `true` when `data_dir/keyword-index` exists and its stored fingerprint
     /// matches the current `corpus.sqlite3` document and chunk state.
     pub fn is_up_to_date(data_dir: &Path) -> Result<bool, KeywordError> {
-        let fingerprint_path = data_dir
-            .join(KEYWORD_INDEX_DIR)
-            .join(FINGERPRINT_FILE);
-        let Ok(stored) = fs::read_to_string(fingerprint_path) else {
+        let Some(stored) = stored_fingerprint(data_dir) else {
             return Ok(false);
         };
         let db_path = data_dir.join("corpus.sqlite3");
@@ -426,7 +305,7 @@ impl KeywordIndex {
             &db_path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        Ok(stored.trim() == corpus_fingerprint(&connection)?)
+        Ok(stored == corpus_fingerprint(&connection)?)
     }
 
     /// Compute the total byte size of regular files inside `data_dir/keyword-index`.
@@ -449,20 +328,7 @@ impl KeywordIndex {
     ///
     /// Returns an error if the directory is missing, cannot be opened, or lacks expected fields.
     pub fn open(data_dir: &Path) -> Result<Self, KeywordError> {
-        let index_dir = data_dir.join(KEYWORD_INDEX_DIR);
-        if !index_dir.is_dir() {
-            return Err(KeywordError::MissingIndex(index_dir));
-        }
-
-        let index = Index::open_in_dir(&index_dir)?;
-        register_tokenizer(&index);
-        let fields = KeywordSchema::from_schema(&index.schema())?;
-        let reader = index.reader()?;
-        Ok(Self {
-            index,
-            reader,
-            fields,
-        })
+        Self::open_with_reload_policy(data_dir, ReloadPolicy::OnCommitWithDelay)
     }
 
     /// Return the total number of indexed chunk documents across all tenants.
@@ -706,6 +572,234 @@ impl KeywordIndex {
 
         Ok(terms)
     }
+}
+
+/// Opened keyword index paired with the fingerprint and byte size observed while holding
+/// the publication lock (shared in [`open_snapshot`], exclusive in
+/// [`build_and_open_snapshot`]).
+pub(crate) struct IndexSnapshot {
+    pub(crate) index: KeywordIndex,
+    pub(crate) fingerprint: String,
+    pub(crate) dir_bytes: u64,
+}
+
+/// Rebuild the index and open a pinned (`ReloadPolicy::Manual`) snapshot before
+/// releasing the exclusive publication lock.
+pub(crate) fn build_and_open_snapshot(data_dir: &Path) -> Result<IndexSnapshot, KeywordError> {
+    let (lock_file, fingerprint) = build_and_publish_locked(data_dir)?;
+    let index = KeywordIndex::open_with_reload_policy(data_dir, ReloadPolicy::Manual)?;
+    let dir_bytes = KeywordIndex::index_dir_bytes(data_dir)?;
+    drop(lock_file);
+    Ok(IndexSnapshot {
+        index,
+        fingerprint,
+        dir_bytes,
+    })
+}
+
+/// Build, validate, and publish the keyword index under an exclusive lock.
+/// The returned `File` holds the exclusive publication lock until dropped.
+fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), KeywordError> {
+    // Serialize concurrent rebuilds so an older builder can never overwrite a newer one.
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data_dir.join(LOCK_FILE))?;
+    flock(&lock_file, FlockOperation::LockExclusive).map_err(io::Error::from)?;
+
+    let final_dir = data_dir.join(KEYWORD_INDEX_DIR);
+    if final_dir.exists() {
+        verify_hrr_index_dir(&final_dir)?;
+    }
+
+    let db_path = data_dir.join("corpus.sqlite3");
+    let mut connection = Connection::open_with_flags(
+        &db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    // Pin one read snapshot so the fingerprint and indexed chunks always agree.
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    let fingerprint = corpus_fingerprint(&transaction)?;
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let staging_dir = data_dir.join(format!(
+        "keyword-index.staging.{}.{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&staging_dir)?;
+
+    let build_result = (|| -> Result<(), KeywordError> {
+        let (schema, fields) = KeywordSchema::build();
+        let index = Index::create_in_dir(&staging_dir, schema)?;
+        register_tokenizer(&index);
+
+        let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
+        {
+            let mut doc_statement = transaction.prepare(
+                "SELECT tenant_id, source_id, relative_path, revision, original
+                 FROM documents
+                 ORDER BY tenant_id, source_id, relative_path",
+            )?;
+            let mut chunk_statement = transaction.prepare_cached(
+                "SELECT chunk_index, start_byte, end_byte, heading_path_json,
+                        context_prefix, code_language, token_count
+                 FROM chunks
+                 WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4
+                 ORDER BY chunk_index",
+            )?;
+
+            // Fetch each document's original bytes once instead of duplicating the blob per chunk.
+            let mut doc_rows = doc_statement.query([])?;
+            while let Some(doc_row) = doc_rows.next()? {
+                let tenant_id: String = doc_row.get(0)?;
+                let source_id: String = doc_row.get(1)?;
+                let relative_path: String = doc_row.get(2)?;
+                let revision_vec: Vec<u8> = doc_row.get(3)?;
+                let revision: [u8; 32] = revision_vec
+                    .try_into()
+                    .map_err(|_| KeywordError::CorruptRecord("revision must be 32 bytes".into()))?;
+                let original: Vec<u8> = doc_row.get(4)?;
+
+                let mut chunk_rows = chunk_statement.query(rusqlite::params![
+                    &tenant_id,
+                    &source_id,
+                    &relative_path,
+                    revision.as_slice(),
+                ])?;
+                while let Some(chunk_row) = chunk_rows.next()? {
+                    let chunk_index: i64 = chunk_row.get(0)?;
+                    let start_byte: i64 = chunk_row.get(1)?;
+                    let end_byte: i64 = chunk_row.get(2)?;
+                    let heading_path_json: String = chunk_row.get(3)?;
+                    let context_prefix: String = chunk_row.get(4)?;
+                    let code_language: Option<String> = chunk_row.get(5)?;
+                    let token_count: i64 = chunk_row.get(6)?;
+
+                    let start = usize::try_from(start_byte)
+                        .map_err(|_| KeywordError::CorruptRecord("negative start_byte".into()))?;
+                    let end = usize::try_from(end_byte)
+                        .map_err(|_| KeywordError::CorruptRecord("negative end_byte".into()))?;
+                    let slice = original.get(start..end).ok_or_else(|| {
+                        KeywordError::CorruptRecord(format!(
+                            "byte range {start}..{end} out of bounds for {source_id}/{relative_path}"
+                        ))
+                    })?;
+                    let passage = std::str::from_utf8(slice).map_err(|error| {
+                        KeywordError::CorruptRecord(format!(
+                            "invalid UTF-8 in {source_id}/{relative_path} {start}..{end}: {error}"
+                        ))
+                    })?;
+                    let index_text =
+                        assemble_index_text(&context_prefix, code_language.as_deref(), passage);
+
+                    writer.add_document(fields.to_document(&KeywordDocument {
+                        tenant_id: &tenant_id,
+                        source_id: &source_id,
+                        relative_path: &relative_path,
+                        revision,
+                        chunk_index: chunk_index as u64,
+                        range: start..end,
+                        heading_path_json: &heading_path_json,
+                        token_count: token_count as usize,
+                        index_text: &index_text,
+                    }))?;
+                }
+            }
+        }
+        writer.commit()?;
+        drop(writer);
+        drop(index);
+        fs::write(staging_dir.join(FINGERPRINT_FILE), &fingerprint)?;
+        verify_hrr_index_dir(&staging_dir)?;
+        Ok(())
+    })();
+    drop(transaction);
+
+    if let Err(error) = build_result {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(error);
+    }
+
+    // Atomically exchange staging and live directories so readers never observe a gap;
+    // after exchange, `staging_dir` holds the retired HRR index and is removed.
+    if final_dir.exists() {
+        renameat_with(CWD, &staging_dir, CWD, &final_dir, RenameFlags::EXCHANGE).map_err(
+            |error| {
+                let _ = fs::remove_dir_all(&staging_dir);
+                io::Error::from(error)
+            },
+        )?;
+        let _ = fs::remove_dir_all(&staging_dir);
+    } else {
+        fs::rename(&staging_dir, &final_dir).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&staging_dir);
+        })?;
+    }
+
+    Ok((lock_file, fingerprint))
+}
+
+/// Read the active keyword index, its stored fingerprint, and its directory size under a
+/// shared publication lock so concurrent `RENAME_EXCHANGE` swaps cannot cause ABA
+/// mismatches between those three values. Uses `ReloadPolicy::Manual` so the returned
+/// reader stays pinned to the captured generation.
+pub(crate) fn open_snapshot(data_dir: &Path) -> Result<Option<IndexSnapshot>, KeywordError> {
+    let lock_path = data_dir.join(LOCK_FILE);
+    let lock_file = match fs::OpenOptions::new()
+        .read(true)
+        .open(&lock_path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if !data_dir
+                .join(KEYWORD_INDEX_DIR)
+                .is_dir()
+            {
+                return Ok(None);
+            }
+            fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&lock_path)?
+        }
+        Err(error) => return Err(error.into()),
+    };
+    flock(&lock_file, FlockOperation::LockShared).map_err(io::Error::from)?;
+
+    let Some(fingerprint) = stored_fingerprint(data_dir) else {
+        return Ok(None);
+    };
+    let index = match KeywordIndex::open_with_reload_policy(data_dir, ReloadPolicy::Manual) {
+        Ok(index) => index,
+        Err(KeywordError::MissingIndex(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let dir_bytes = KeywordIndex::index_dir_bytes(data_dir)?;
+
+    drop(lock_file);
+    Ok(Some(IndexSnapshot {
+        index,
+        fingerprint,
+        dir_bytes,
+    }))
+}
+
+/// Read and trim the fingerprint stored alongside `data_dir/keyword-index`, if present.
+fn stored_fingerprint(data_dir: &Path) -> Option<String> {
+    let fingerprint_path = data_dir
+        .join(KEYWORD_INDEX_DIR)
+        .join(FINGERPRINT_FILE);
+    fs::read_to_string(fingerprint_path)
+        .ok()
+        .map(|text| {
+            text.trim()
+                .to_owned()
+        })
 }
 
 /// Compute a deterministic BLAKE3 fingerprint of the document revisions and chunk

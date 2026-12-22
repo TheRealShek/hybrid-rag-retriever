@@ -448,7 +448,7 @@ fn run_eval_marks_unavailable_modes_and_scores_unanswerable_separately() {
             "evidence": []
         })
     );
-    fs::write(&questions_path, lines).unwrap();
+    fs::write(&questions_path, &lines).unwrap();
 
     let config_path = fixture.join("eval.toml");
     fs::write(
@@ -462,6 +462,18 @@ fn run_eval_marks_unavailable_modes_and_scores_unanswerable_separately() {
 
     let config = EvalConfig::from_file(&config_path).unwrap();
     let report = run_eval(&config).unwrap();
+    assert_eq!(
+        report.questions_blake3,
+        blake3::hash(lines.as_bytes())
+            .to_hex()
+            .to_string()
+    );
+    assert_eq!(
+        report
+            .corpus_fingerprint
+            .len(),
+        64
+    );
     assert_eq!(
         report
             .modes

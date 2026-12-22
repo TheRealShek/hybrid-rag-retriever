@@ -163,11 +163,20 @@ fn run_ingest(
             }
         })?;
 
-    // Check the stored SQLite fingerprint so unchanged retries after a failed rebuild
-    // still detect and refresh a stale keyword index.
-    let index_current = KeywordIndex::is_up_to_date(data_dir).context("checking keyword index")?;
-    if !index_current {
-        KeywordIndex::build_from_sqlite(data_dir).context("rebuilding keyword index")?;
+    // Match `ingest.rs`: when every file failed, SQLite rolled back (and a fresh data dir
+    // has no schema yet), so skip index inspection and still emit the failure report.
+    let committed = report
+        .failures
+        .is_empty()
+        || report.added + report.updated + report.unchanged > 0;
+    if committed {
+        // Check the stored SQLite fingerprint so unchanged retries after a failed rebuild
+        // still detect and refresh a stale keyword index.
+        let index_current =
+            KeywordIndex::is_up_to_date(data_dir).context("checking keyword index")?;
+        if !index_current {
+            KeywordIndex::build_from_sqlite(data_dir).context("rebuilding keyword index")?;
+        }
     }
 
     write_report(&report, json).context("writing import report")?;

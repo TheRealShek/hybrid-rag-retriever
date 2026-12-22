@@ -4,10 +4,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-use crate::keyword::{KeywordError, KeywordIndex, corpus_fingerprint};
+use crate::keyword::{
+    IndexSnapshot, KeywordError, KeywordIndex, build_and_open_snapshot, corpus_fingerprint,
+    open_snapshot,
+};
 
 /// Errors produced when loading evaluation configs/questions or running evaluation.
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +31,8 @@ pub enum EvalError {
     Database(#[from] rusqlite::Error),
     #[error("{0}")]
     Keyword(#[from] KeywordError),
+    #[error("corpus changed during evaluation; rerun hrr eval")]
+    ConcurrentUpdate,
 }
 
 /// Evaluation run configuration loaded from TOML (unknown keys are rejected).
@@ -243,6 +248,10 @@ type RangeMap<'a> = HashMap<DocRevisionKey<'a>, Vec<(usize, usize)>>;
 /// evidence with grade >= 2).
 pub fn load_questions(path: &Path) -> Result<Vec<EvalQuestion>, EvalError> {
     let content = fs::read_to_string(path)?;
+    parse_questions_str(&content)
+}
+
+fn parse_questions_str(content: &str) -> Result<Vec<EvalQuestion>, EvalError> {
     let mut questions = Vec::new();
     let mut seen_ids = HashSet::new();
 
@@ -702,28 +711,43 @@ fn count_duplicate_slots(hits: &[RankedSpan]) -> usize {
 /// # Errors
 ///
 /// Returns an error if config/questions are invalid, evidence spans fail SQLite
-/// verification, or BM25 search fails.
+/// verification, the corpus changes between snapshot capture and index opening
+/// (`EvalError::ConcurrentUpdate`), or BM25 search fails.
 pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
-    // Phase 1: load, hash, and validate questions and corpus snapshot.
+    // Phase 1: load, hash, and validate questions, then read and release one SQLite snapshot.
     config.validate()?;
-    let questions_bytes = fs::read(&config.questions_path)?;
-    let questions_blake3 = blake3::hash(&questions_bytes)
+    let questions_content = fs::read_to_string(&config.questions_path)?;
+    let questions_blake3 = blake3::hash(questions_content.as_bytes())
         .to_hex()
         .to_string();
-    let all_questions = load_questions(&config.questions_path)?;
+    let all_questions = parse_questions_str(&questions_content)?;
     let questions: Vec<EvalQuestion> = all_questions
         .into_iter()
         .filter(|question| config.split == "all" || question.split == config.split)
         .collect();
 
-    let connection = Connection::open_with_flags(
+    let mut connection = Connection::open_with_flags(
         config
             .data_dir
             .join("corpus.sqlite3"),
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
-    validate_evidence_against_sqlite(&connection, &questions)?;
-    let corpus_digest = corpus_fingerprint(&connection)?;
+    // Pin one brief read snapshot so validation, fingerprint, and ideal DCG agree, then
+    // release it before opening Tantivy or scoring so concurrent ingests are not blocked.
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    validate_evidence_against_sqlite(&transaction, &questions)?;
+    let corpus_digest = corpus_fingerprint(&transaction)?;
+    let mut corpus_grades_by_question = Vec::with_capacity(questions.len());
+    for question in &questions {
+        let grades = if question.answerable {
+            load_corpus_chunk_grades(&transaction, question)?
+        } else {
+            Vec::new()
+        };
+        corpus_grades_by_question.push(grades);
+    }
+    drop(transaction);
+    drop(connection);
 
     // Phase 2: evaluate each requested mode (marking unbuilt backends explicitly).
     let mut keyword_index_bytes = None;
@@ -757,14 +781,15 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
             continue;
         }
 
-        let index = if KeywordIndex::is_up_to_date(&config.data_dir)? {
-            KeywordIndex::open(&config.data_dir)?
-        } else {
-            KeywordIndex::build_from_sqlite(&config.data_dir)?
-        };
-        keyword_index_bytes = KeywordIndex::index_dir_bytes(&config.data_dir).ok();
+        let snapshot = open_bm25_snapshot(&config.data_dir, &corpus_digest)?;
+        keyword_index_bytes = Some(snapshot.dir_bytes);
 
-        let per_question = evaluate_bm25_questions(&index, &connection, &questions, config)?;
+        let per_question = evaluate_bm25_questions(
+            &snapshot.index,
+            &questions,
+            &corpus_grades_by_question,
+            config,
+        )?;
         mode_reports.push(aggregate_mode_report("bm25", per_question));
     }
 
@@ -788,14 +813,34 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
     })
 }
 
+fn open_bm25_snapshot(data_dir: &Path, corpus_digest: &str) -> Result<IndexSnapshot, EvalError> {
+    if let Some(snapshot) = open_snapshot(data_dir)?
+        && snapshot.fingerprint == corpus_digest
+    {
+        return Ok(snapshot);
+    }
+
+    // `open_snapshot` released its shared lock before returning, so rebuilding cannot deadlock.
+    // `build_and_open_snapshot` keeps its exclusive lock until the manual-reload reader opens.
+    let snapshot = build_and_open_snapshot(data_dir)?;
+    if snapshot.fingerprint == corpus_digest {
+        Ok(snapshot)
+    } else {
+        Err(EvalError::ConcurrentUpdate)
+    }
+}
+
 fn evaluate_bm25_questions(
     index: &KeywordIndex,
-    connection: &Connection,
     questions: &[EvalQuestion],
+    corpus_grades_by_question: &[Vec<u8>],
     config: &EvalConfig,
 ) -> Result<Vec<QuestionMetrics>, EvalError> {
     let mut per_question = Vec::with_capacity(questions.len());
-    for question in questions {
+    for (question, corpus_grades) in questions
+        .iter()
+        .zip(corpus_grades_by_question)
+    {
         let source_refs: Option<Vec<&str>> = question
             .sources
             .as_ref()
@@ -829,13 +874,7 @@ fn evaluate_bm25_questions(
                 score: hit.score,
             })
             .collect();
-        let corpus_grades = if question.answerable {
-            load_corpus_chunk_grades(connection, question)?
-        } else {
-            Vec::new()
-        };
-        let mut metrics =
-            score_question(question, &candidates, &corpus_grades, config.result_limit);
+        let mut metrics = score_question(question, &candidates, corpus_grades, config.result_limit);
         metrics.latency_ms = latency_ms;
         per_question.push(metrics);
     }
