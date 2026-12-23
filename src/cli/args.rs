@@ -1,0 +1,74 @@
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand, ValueEnum};
+
+#[derive(Parser)]
+#[command(about = "Retrieve passages from local documentation.")]
+pub(crate) struct Cli {
+    #[arg(long, global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[arg(long, global = true)]
+    pub(crate) json: bool,
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// Import Markdown and plain text from a source directory.
+    Ingest {
+        root: PathBuf,
+        #[arg(long, value_parser = nonblank_id)]
+        tenant: String,
+        #[arg(long, value_parser = nonblank_id)]
+        source: String,
+        #[arg(long)]
+        tokenizer: Option<PathBuf>,
+    },
+    /// Search indexed passages within one tenant (BM25 keyword search).
+    Search {
+        query: String,
+        #[arg(long, value_parser = nonblank_id)]
+        tenant: String,
+        #[arg(long = "source", value_parser = nonblank_id)]
+        sources: Vec<String>,
+        #[arg(long, value_enum, default_value_t = SearchMode::Bm25)]
+        mode: SearchMode,
+        #[arg(long, default_value_t = 5, value_parser = parse_limit)]
+        limit: usize,
+        #[arg(long)]
+        explain: bool,
+    },
+    /// Evaluate retrieval quality from a TOML experiment config.
+    Eval {
+        #[arg(long)]
+        config: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum SearchMode {
+    Bm25,
+}
+
+fn parse_limit(raw: &str) -> Result<usize, String> {
+    let limit: usize = raw
+        .parse()
+        .map_err(|_| "limit must be an integer between 1 and 50".to_owned())?;
+    if !(1..=50).contains(&limit) {
+        return Err("limit must be between 1 and 50".to_owned());
+    }
+
+    Ok(limit)
+}
+
+fn nonblank_id(value: &str) -> Result<String, &'static str> {
+    if value
+        .trim()
+        .is_empty()
+    {
+        return Err("ID must contain a non-whitespace character");
+    }
+
+    Ok(value.to_owned())
+}

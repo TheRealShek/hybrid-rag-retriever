@@ -4,6 +4,7 @@ See the [specification](SPEC.md) for the full implementation plan.
 
 ## Code layout
 
+- [CLI startup](../src/main.rs) parses [arguments](../src/cli/args.rs), dispatches to [command handlers](../src/cli.rs) and returns the exit status. The handlers use the library and format [text or JSON output](../src/cli/output.rs).
 - [Ingestion](../src/ingest.rs) reads source files and passes chunks to the [corpus](../src/corpus.rs), which owns the SQLite schema and original text. [Corpus reads](../src/corpus/read.rs) expose one chunk identity for looking up text by tenant, source, document revision and byte range.
 - [Keyword retrieval](../src/keyword.rs) builds and searches Tantivy from a corpus snapshot. The [reference BM25 scorer](../src/keyword/bm25.rs) lives alongside it.
 - [Vector retrieval](../src/vector.rs) owns its vector file, row mapping and exact search. The [BGE encoder](../src/vector/embedding.rs) lives alongside it under the optional `embeddings` feature.
