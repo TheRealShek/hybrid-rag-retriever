@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tokenizers::Tokenizer;
 
-use crate::parsing::{BlockKind, DocumentBlock, ParsedDocument};
+use super::parsing::{BlockKind, DocumentBlock, ParsedDocument};
 
 /// Default maximum token count per chunk, including context and special tokens.
 pub const DEFAULT_MAX_TOKENS: usize = 256;

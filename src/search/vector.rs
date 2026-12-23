@@ -12,8 +12,8 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, params};
 
+use super::{DEFAULT_CANDIDATE_LIMIT, compare_ranked_hits};
 use crate::corpus::ChunkLocation;
-use crate::search::{DEFAULT_CANDIDATE_LIMIT, compare_ranked_hits};
 
 pub(crate) const EMBEDDING_DIMENSIONS: usize = 384;
 const ROW_BYTES: usize = EMBEDDING_DIMENSIONS * size_of::<f32>();

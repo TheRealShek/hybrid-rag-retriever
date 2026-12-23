@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::corpus::{corpus_fingerprint, open_for_read};
-use crate::keyword::{
+use crate::search::{
     IndexSnapshot, KeywordError, KeywordIndex, build_and_open_snapshot, open_snapshot,
 };
 

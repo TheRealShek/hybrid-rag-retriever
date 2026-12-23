@@ -1,4 +1,4 @@
-use crate::search::compare_ranked_hits;
+use super::super::compare_ranked_hits;
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;

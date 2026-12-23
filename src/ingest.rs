@@ -1,14 +1,22 @@
+mod chunking;
+mod discovery;
 mod files;
+mod parsing;
+
+pub(crate) use chunking::assemble_index_text;
+pub use chunking::{
+    Chunk, ChunkError, Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3,
+    DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
+};
+pub use discovery::{DiscoveredSource, DiscoveryError, discover_source};
+pub use parsing::{BlockKind, DocumentBlock, DocumentFormat, ParsedDocument, parse_document};
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::chunking::{
-    ChunkError, Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH,
-};
 use crate::corpus;
-use crate::discovery::{DiscoveryError, scan_source};
-use crate::parsing::{DocumentFormat, parse_document};
+
+use discovery::scan_source;
 
 /// Summary of a completed import.
 #[derive(Debug, Default)]

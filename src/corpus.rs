@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
-use crate::chunking::Chunk;
+use crate::ingest::Chunk;
 
 const CORPUS_FILE: &str = "corpus.sqlite3";
 

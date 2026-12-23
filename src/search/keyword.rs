@@ -25,14 +25,14 @@ use tantivy::{
     TantivyDocument, TantivyError, Term,
 };
 
-use crate::chunking::assemble_index_text;
+use super::compare_ranked_hits;
 use crate::corpus::{self, ChunkLocation, CorpusReadError, corpus_fingerprint};
-use crate::search::compare_ranked_hits;
+use crate::ingest::assemble_index_text;
 
 /// Subdirectory inside `--data-dir` holding the Tantivy keyword index.
 pub const KEYWORD_INDEX_DIR: &str = "keyword-index";
 
-/// Registered Tantivy analyzer name matching `crate::keyword::bm25::tokenize_simple`.
+/// Registered Tantivy analyzer name matching `crate::tokenize_simple`.
 pub const SIMPLE_LOWER_TOKENIZER: &str = "simple_lower";
 
 const WRITER_HEAP_BYTES: usize = 50_000_000;
@@ -256,7 +256,7 @@ pub struct KeywordIndex {
 
 impl KeywordIndex {
     /// Build an in-memory keyword index for tests and side-by-side comparison with
-    /// [`crate::keyword::bm25::ReferenceBm25`].
+    /// [`crate::ReferenceBm25`].
     ///
     /// # Errors
     ///

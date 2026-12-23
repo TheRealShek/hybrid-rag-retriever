@@ -1,9 +1,21 @@
+mod keyword;
+mod vector;
+
+pub use keyword::{
+    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, KEYWORD_INDEX_DIR, KeywordDocument,
+    KeywordError, KeywordHit, KeywordIndex, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, tokenize_simple,
+};
+pub(crate) use keyword::{IndexSnapshot, build_and_open_snapshot, open_snapshot};
+#[cfg(feature = "embeddings")]
+pub use vector::{BgePassageEncoder, EmbeddingError};
+pub use vector::{VectorDocument, VectorError, VectorHit, VectorIndex, VectorOccurrence};
+
 /// Default candidate depth per retrieval method (from `docs/SPEC.md`).
 pub const DEFAULT_CANDIDATE_LIMIT: usize = 50;
 
 /// Shared deterministic ranking order from `docs/SPEC.md`: descending score, then
 /// ascending source ID, relative path, start byte, and end byte.
-pub(crate) fn compare_ranked_hits(
+fn compare_ranked_hits(
     left: (f32, &str, &str, usize, usize),
     right: (f32, &str, &str, usize, usize),
 ) -> std::cmp::Ordering {

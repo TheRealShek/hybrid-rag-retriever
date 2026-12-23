@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, ResolveFlags, fstat, openat2};
 
-use crate::discovery::open_source_root;
+use super::discovery::open_source_root;
 
 use super::IngestError;
 

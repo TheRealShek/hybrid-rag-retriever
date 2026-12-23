@@ -5,10 +5,8 @@ See the [specification](SPEC.md) for the full implementation plan.
 ## Code layout
 
 - [CLI startup](../src/main.rs) parses [arguments](../src/cli/args.rs), dispatches to [command handlers](../src/cli.rs) and returns the exit status. The handlers use the library and format [text or JSON output](../src/cli/output.rs).
-- [Ingestion](../src/ingest.rs) reads source files and passes chunks to the [corpus](../src/corpus.rs), which owns the SQLite schema and original text. [Corpus reads](../src/corpus/read.rs) expose one chunk identity for looking up text by tenant, source, document revision and byte range.
-- [Keyword retrieval](../src/keyword.rs) builds and searches Tantivy from a corpus snapshot. The [reference BM25 scorer](../src/keyword/bm25.rs) lives alongside it.
-- [Vector retrieval](../src/vector.rs) owns its vector file, row mapping and exact search. The [BGE encoder](../src/vector/embedding.rs) lives alongside it under the optional `embeddings` feature.
-- [Search ordering](../src/search.rs) is shared by both retrieval methods. A vector hit and keyword hit can use the same corpus lookup. The CLI currently runs the keyword path.
+- [Ingestion](../src/ingest.rs) owns [discovery](../src/ingest/discovery.rs), [parsing](../src/ingest/parsing.rs) and [chunking](../src/ingest/chunking.rs). It passes chunks to the [corpus](../src/corpus.rs), which owns the SQLite schema and original text. [Corpus reads](../src/corpus/read.rs) expose one chunk identity for looking up text by tenant, source, document revision and byte range.
+- [Search](../src/search.rs) groups [keyword retrieval](../src/search/keyword.rs) with its [reference BM25 scorer](../src/search/keyword/bm25.rs), and [vector retrieval](../src/search/vector.rs) with its optional [BGE encoder](../src/search/vector/embedding.rs). Both methods share result ordering and can use the same corpus lookup. The CLI currently runs the keyword path.
 
 ## Phase 1 SQLite import
 
@@ -31,7 +29,7 @@ flowchart TD
 
 ## Parsing and chunking
 
-The parser exposes the ranges of an introduction and its code example separately, while `src/parsing/scaffolding.rs` detects leading YAML frontmatter and narrow HTML scaffolding spans (complete comments, empty `id` anchors, and bare `<dl>`, `</dl>`, `</Listing>` wrappers). The chunker uses both ranges to keep the pair together in a fresh chunk when they fit within 256 tokens including the trimmed context prefix (capped at 25%) and special tokens, and suppresses emitted chunks whose non-whitespace bytes are entirely parser-confirmed scaffolding. Citations keep the full heading path and point into the original document bytes, while index inputs prepend the context prefix (and code language label on split code fragments) separately.
+The parser exposes the ranges of an introduction and its code example separately, while [scaffolding detection](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding spans (complete comments, empty `id` anchors, and bare `<dl>`, `</dl>`, `</Listing>` wrappers). The chunker uses both ranges to keep the pair together in a fresh chunk when they fit within 256 tokens including the trimmed context prefix (capped at 25%) and special tokens, and suppresses emitted chunks whose non-whitespace bytes are entirely parser-confirmed scaffolding. Citations keep the full heading path and point into the original document bytes, while index inputs prepend the context prefix (and code language label on split code fragments) separately.
 
 ```mermaid
 flowchart TD
