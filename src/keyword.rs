@@ -1,3 +1,9 @@
+mod bm25;
+
+pub use bm25::{
+    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, ReferenceBm25, tokenize_simple,
+};
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -5,7 +11,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::TransactionBehavior;
 use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
 use tantivy::collector::{Collector, SegmentCollector};
 use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, Query, TermQuery};
@@ -19,17 +25,15 @@ use tantivy::{
     TantivyDocument, TantivyError, Term,
 };
 
-use crate::bm25::compare_ranked_hits;
 use crate::chunking::assemble_index_text;
+use crate::corpus::{self, ChunkLocation, CorpusReadError, corpus_fingerprint};
+use crate::search::compare_ranked_hits;
 
 /// Subdirectory inside `--data-dir` holding the Tantivy keyword index.
 pub const KEYWORD_INDEX_DIR: &str = "keyword-index";
 
-/// Registered Tantivy analyzer name matching `crate::bm25::tokenize_simple`.
+/// Registered Tantivy analyzer name matching `crate::keyword::bm25::tokenize_simple`.
 pub const SIMPLE_LOWER_TOKENIZER: &str = "simple_lower";
-
-/// Default candidate depth per retrieval method (from `docs/SPEC.md`).
-pub const DEFAULT_CANDIDATE_LIMIT: usize = 50;
 
 const WRITER_HEAP_BYTES: usize = 50_000_000;
 const FINGERPRINT_FILE: &str = "corpus.blake3";
@@ -64,6 +68,20 @@ pub struct KeywordHit {
     pub score: f32,
 }
 
+impl KeywordHit {
+    /// Return the shared corpus identity used to fetch this chunk's text.
+    pub fn location(&self) -> ChunkLocation<&str> {
+        ChunkLocation {
+            tenant_id: &self.tenant_id,
+            source_id: &self.source_id,
+            relative_path: &self.relative_path,
+            revision: self.revision,
+            start_byte: self.start_byte,
+            end_byte: self.end_byte,
+        }
+    }
+}
+
 /// Errors produced when building, opening, or searching the Tantivy keyword index.
 #[derive(Debug, thiserror::Error)]
 pub enum KeywordError {
@@ -79,6 +97,15 @@ pub enum KeywordError {
     MissingIndex(PathBuf),
     #[error("corrupt keyword record: {0}")]
     CorruptRecord(String),
+}
+
+impl From<CorpusReadError> for KeywordError {
+    fn from(error: CorpusReadError) -> Self {
+        match error {
+            CorpusReadError::Database(error) => Self::Database(error),
+            CorpusReadError::CorruptRecord(message) => Self::CorruptRecord(message),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -229,7 +256,7 @@ pub struct KeywordIndex {
 
 impl KeywordIndex {
     /// Build an in-memory keyword index for tests and side-by-side comparison with
-    /// [`crate::bm25::ReferenceBm25`].
+    /// [`crate::keyword::bm25::ReferenceBm25`].
     ///
     /// # Errors
     ///
@@ -300,11 +327,7 @@ impl KeywordIndex {
         let Some(stored) = stored_fingerprint(data_dir) else {
             return Ok(false);
         };
-        let db_path = data_dir.join("corpus.sqlite3");
-        let connection = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
+        let connection = corpus::open_for_read(data_dir)?;
         Ok(stored == corpus_fingerprint(&connection)?)
     }
 
@@ -349,50 +372,11 @@ impl KeywordIndex {
         data_dir: &Path,
         hits: &[KeywordHit],
     ) -> Result<Vec<String>, KeywordError> {
-        if hits.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let db_path = data_dir.join("corpus.sqlite3");
-        let connection = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        let mut statement = connection.prepare_cached(
-            "SELECT original FROM documents
-             WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4",
-        )?;
-
-        let mut passages = Vec::with_capacity(hits.len());
-        for hit in hits {
-            let original: Vec<u8> = statement.query_row(
-                rusqlite::params![
-                    &hit.tenant_id,
-                    &hit.source_id,
-                    &hit.relative_path,
-                    hit.revision
-                        .as_slice()
-                ],
-                |row| row.get(0),
-            )?;
-            let slice = original
-                .get(hit.start_byte..hit.end_byte)
-                .ok_or_else(|| {
-                    KeywordError::CorruptRecord(format!(
-                        "byte range {}..{} out of bounds for {}/{}",
-                        hit.start_byte, hit.end_byte, hit.source_id, hit.relative_path
-                    ))
-                })?;
-            let text = std::str::from_utf8(slice).map_err(|error| {
-                KeywordError::CorruptRecord(format!(
-                    "invalid UTF-8 for {}/{} {}..{}: {error}",
-                    hit.source_id, hit.relative_path, hit.start_byte, hit.end_byte
-                ))
-            })?;
-            passages.push(text.to_owned());
-        }
-
-        Ok(passages)
+        Ok(corpus::load_chunk_texts(
+            data_dir,
+            hits.iter()
+                .map(KeywordHit::location),
+        )?)
     }
 
     /// Search eligible chunks matching any distinct literal query term within one tenant
@@ -613,11 +597,7 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
         verify_hrr_index_dir(&final_dir)?;
     }
 
-    let db_path = data_dir.join("corpus.sqlite3");
-    let mut connection = Connection::open_with_flags(
-        &db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
+    let mut connection = corpus::open_for_read(data_dir)?;
     // Pin one read snapshot so the fingerprint and indexed chunks always agree.
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
     let fingerprint = corpus_fingerprint(&transaction)?;
@@ -638,78 +618,28 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
         register_tokenizer(&index);
 
         let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
-        {
-            let mut doc_statement = transaction.prepare(
-                "SELECT tenant_id, source_id, relative_path, revision, original
-                 FROM documents
-                 ORDER BY tenant_id, source_id, relative_path",
-            )?;
-            let mut chunk_statement = transaction.prepare_cached(
-                "SELECT chunk_index, start_byte, end_byte, heading_path_json,
-                        context_prefix, code_language, token_count
-                 FROM chunks
-                 WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4
-                 ORDER BY chunk_index",
-            )?;
-
-            // Fetch each document's original bytes once instead of duplicating the blob per chunk.
-            let mut doc_rows = doc_statement.query([])?;
-            while let Some(doc_row) = doc_rows.next()? {
-                let tenant_id: String = doc_row.get(0)?;
-                let source_id: String = doc_row.get(1)?;
-                let relative_path: String = doc_row.get(2)?;
-                let revision_vec: Vec<u8> = doc_row.get(3)?;
-                let revision: [u8; 32] = revision_vec
-                    .try_into()
-                    .map_err(|_| KeywordError::CorruptRecord("revision must be 32 bytes".into()))?;
-                let original: Vec<u8> = doc_row.get(4)?;
-
-                let mut chunk_rows = chunk_statement.query(rusqlite::params![
-                    &tenant_id,
-                    &source_id,
-                    &relative_path,
-                    revision.as_slice(),
-                ])?;
-                while let Some(chunk_row) = chunk_rows.next()? {
-                    let chunk_index: i64 = chunk_row.get(0)?;
-                    let start_byte: i64 = chunk_row.get(1)?;
-                    let end_byte: i64 = chunk_row.get(2)?;
-                    let heading_path_json: String = chunk_row.get(3)?;
-                    let context_prefix: String = chunk_row.get(4)?;
-                    let code_language: Option<String> = chunk_row.get(5)?;
-                    let token_count: i64 = chunk_row.get(6)?;
-
-                    let start = usize::try_from(start_byte)
-                        .map_err(|_| KeywordError::CorruptRecord("negative start_byte".into()))?;
-                    let end = usize::try_from(end_byte)
-                        .map_err(|_| KeywordError::CorruptRecord("negative end_byte".into()))?;
-                    let slice = original.get(start..end).ok_or_else(|| {
-                        KeywordError::CorruptRecord(format!(
-                            "byte range {start}..{end} out of bounds for {source_id}/{relative_path}"
-                        ))
-                    })?;
-                    let passage = std::str::from_utf8(slice).map_err(|error| {
-                        KeywordError::CorruptRecord(format!(
-                            "invalid UTF-8 in {source_id}/{relative_path} {start}..{end}: {error}"
-                        ))
-                    })?;
-                    let index_text =
-                        assemble_index_text(&context_prefix, code_language.as_deref(), passage);
-
-                    writer.add_document(fields.to_document(&KeywordDocument {
-                        tenant_id: &tenant_id,
-                        source_id: &source_id,
-                        relative_path: &relative_path,
-                        revision,
-                        chunk_index: chunk_index as u64,
-                        range: start..end,
-                        heading_path_json: &heading_path_json,
-                        token_count: token_count as usize,
-                        index_text: &index_text,
-                    }))?;
-                }
-            }
-        }
+        corpus::visit_chunks(&transaction, |chunk| -> Result<(), KeywordError> {
+            let index_text = assemble_index_text(
+                &chunk.context_prefix,
+                chunk
+                    .code_language
+                    .as_deref(),
+                chunk.text,
+            );
+            let location = chunk.location;
+            writer.add_document(fields.to_document(&KeywordDocument {
+                tenant_id: location.tenant_id,
+                source_id: location.source_id,
+                relative_path: location.relative_path,
+                revision: location.revision,
+                chunk_index: chunk.chunk_index,
+                range: location.start_byte..location.end_byte,
+                heading_path_json: &chunk.heading_path_json,
+                token_count: chunk.token_count,
+                index_text: &index_text,
+            }))?;
+            Ok(())
+        })?;
         writer.commit()?;
         drop(writer);
         drop(index);
@@ -800,55 +730,6 @@ fn stored_fingerprint(data_dir: &Path) -> Option<String> {
             text.trim()
                 .to_owned()
         })
-}
-
-/// Compute a deterministic BLAKE3 fingerprint of the document revisions and chunk
-/// keyword input hashes currently stored in SQLite so stale keyword indexes are detected
-/// even on unchanged retries after an interrupted rebuild.
-pub(crate) fn corpus_fingerprint(connection: &Connection) -> Result<String, rusqlite::Error> {
-    let mut hasher = blake3::Hasher::new();
-    let mut doc_stmt = connection.prepare(
-        "SELECT tenant_id, source_id, relative_path, revision
-         FROM documents
-         ORDER BY tenant_id, source_id, relative_path",
-    )?;
-    let mut doc_rows = doc_stmt.query([])?;
-    while let Some(row) = doc_rows.next()? {
-        for index in 0..3 {
-            let value: String = row.get(index)?;
-            hasher.update(&(value.len() as u64).to_le_bytes());
-            hasher.update(value.as_bytes());
-        }
-        let revision: Vec<u8> = row.get(3)?;
-        hasher.update(&(revision.len() as u64).to_le_bytes());
-        hasher.update(&revision);
-    }
-
-    hasher.update(b"|chunks|");
-    let mut chunk_stmt = connection.prepare(
-        "SELECT tenant_id, source_id, relative_path, revision, chunk_index, keyword_input_hash
-         FROM chunks
-         ORDER BY tenant_id, source_id, relative_path, chunk_index",
-    )?;
-    let mut chunk_rows = chunk_stmt.query([])?;
-    while let Some(row) = chunk_rows.next()? {
-        for index in 0..3 {
-            let value: String = row.get(index)?;
-            hasher.update(&(value.len() as u64).to_le_bytes());
-            hasher.update(value.as_bytes());
-        }
-        let revision: Vec<u8> = row.get(3)?;
-        let chunk_index: i64 = row.get(4)?;
-        let keyword_hash: Vec<u8> = row.get(5)?;
-        hasher.update(&revision);
-        hasher.update(&chunk_index.to_le_bytes());
-        hasher.update(&keyword_hash);
-    }
-
-    Ok(hasher
-        .finalize()
-        .to_hex()
-        .to_string())
 }
 
 fn verify_hrr_index_dir(dir: &Path) -> Result<(), KeywordError> {

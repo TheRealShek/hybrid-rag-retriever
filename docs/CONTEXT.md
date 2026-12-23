@@ -34,6 +34,12 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **L2 normalization** scales a vector to length one, so the dot product between two normalized vectors equals their cosine similarity.
 
+**Padding** fills unused token slots so passages of different lengths can share a batch. The attention mask tells the model which slots to ignore.
+
+**Retrieval instruction** is the text prefix BGE expects on queries so it can encode them for passage retrieval.
+
+**Exact vector search** scores every eligible occurrence to find the highest-scoring vectors.
+
 **Candidate** is a chunk a retrieval method selects for possible inclusion in the final results.
 
 **Token budget** is the maximum number of tokens the caller allows for retrieved material.

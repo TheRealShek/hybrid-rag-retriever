@@ -1,12 +1,17 @@
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+mod read;
+
+pub use read::{ChunkLocation, CorpusReadError, load_chunk_texts};
+pub(crate) use read::{corpus_fingerprint, open_for_read, visit_chunks};
+
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::chunking::Chunk;
 
-use super::IngestError;
+const CORPUS_FILE: &str = "corpus.sqlite3";
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS sources (
@@ -56,21 +61,21 @@ const SCHEMA: &str = "
             ON DELETE CASCADE
     ) STRICT;";
 
-pub(super) enum Change {
+pub(crate) enum Change {
     Added,
     Updated,
 }
 
-pub(super) enum PreviousState {
+pub(crate) enum PreviousState {
     Missing,
     Unchanged,
     NeedsRechunk,
     Changed,
 }
 
-pub(super) fn open(data_dir: &Path) -> rusqlite::Result<Connection> {
+pub(crate) fn open_for_write(data_dir: &Path) -> rusqlite::Result<Connection> {
     let connection = Connection::open_with_flags(
-        data_dir.join("corpus.sqlite3"),
+        data_dir.join(CORPUS_FILE),
         OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     connection.busy_timeout(Duration::ZERO)?;
@@ -79,12 +84,12 @@ pub(super) fn open(data_dir: &Path) -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
-pub(super) fn bind_source(
+pub(crate) fn bind_source(
     connection: &Connection,
     tenant: &str,
     source: &str,
     root: &Path,
-) -> Result<(), IngestError> {
+) -> rusqlite::Result<Option<PathBuf>> {
     connection.execute_batch(SCHEMA)?;
     let root_bytes = root
         .as_os_str()
@@ -98,28 +103,27 @@ pub(super) fn bind_source(
         .optional()?;
 
     match stored {
-        Some(stored) if stored != root_bytes => Err(IngestError::InvalidInput(format!(
-            "tenant {tenant:?}, source {source:?} is already bound to {:?}",
-            Path::new(std::ffi::OsStr::from_bytes(&stored))
-        ))),
-        Some(_) => Ok(()),
+        Some(stored) if stored != root_bytes => {
+            Ok(Some(std::ffi::OsString::from_vec(stored).into()))
+        }
+        Some(_) => Ok(None),
         None => {
             connection.execute(
                 "INSERT INTO sources (tenant_id, source_id, root) VALUES (?1, ?2, ?3)",
                 params![tenant, source, root_bytes],
             )?;
-            Ok(())
+            Ok(None)
         }
     }
 }
 
-pub(super) struct DocumentKey<'a> {
-    pub(super) tenant: &'a str,
-    pub(super) source: &'a str,
-    pub(super) relative_path: &'a str,
+pub(crate) struct DocumentKey<'a> {
+    pub(crate) tenant: &'a str,
+    pub(crate) source: &'a str,
+    pub(crate) relative_path: &'a str,
 }
 
-pub(super) fn check_document_state(
+pub(crate) fn check_document_state(
     connection: &Connection,
     key: &DocumentKey<'_>,
     revision: &[u8; 32],
@@ -162,7 +166,7 @@ pub(super) fn check_document_state(
     }
 }
 
-pub(super) fn save_document_and_chunks(
+pub(crate) fn save_document_and_chunks(
     connection: &mut rusqlite::Transaction<'_>,
     key: &DocumentKey<'_>,
     bytes: &[u8],
@@ -282,7 +286,11 @@ mod tests {
         let root = Path::new("/book");
         let config_hash = [7u8; 32];
         for tenant in ["one", "two"] {
-            bind_source(&transaction, tenant, "book", root).unwrap();
+            assert!(
+                bind_source(&transaction, tenant, "book", root)
+                    .unwrap()
+                    .is_none()
+            );
             let revision = *blake3::hash(b"original").as_bytes();
             let key = DocumentKey {
                 tenant,
@@ -349,7 +357,11 @@ mod tests {
         let mut transaction = connection
             .transaction()
             .unwrap();
-        bind_source(&transaction, "one", "book", Path::new("/book")).unwrap();
+        assert!(
+            bind_source(&transaction, "one", "book", Path::new("/book"))
+                .unwrap()
+                .is_none()
+        );
 
         let key = DocumentKey {
             tenant: "one",

@@ -2,6 +2,13 @@
 
 See the [specification](SPEC.md) for the full implementation plan.
 
+## Code layout
+
+- [Ingestion](../src/ingest.rs) reads source files and passes chunks to the [corpus](../src/corpus.rs), which owns the SQLite schema and original text. [Corpus reads](../src/corpus/read.rs) expose one chunk identity for looking up text by tenant, source, document revision and byte range.
+- [Keyword retrieval](../src/keyword.rs) builds and searches Tantivy from a corpus snapshot. The [reference BM25 scorer](../src/keyword/bm25.rs) lives alongside it.
+- [Vector retrieval](../src/vector.rs) owns its vector file, row mapping and exact search. The [BGE encoder](../src/vector/embedding.rs) lives alongside it under the optional `embeddings` feature.
+- [Search ordering](../src/search.rs) is shared by both retrieval methods. A vector hit and keyword hit can use the same corpus lookup. The CLI currently runs the keyword path.
+
 ## Phase 1 SQLite import
 
 The importer stores original UTF-8 bytes, a BLAKE3 revision, and derived chunk rows under `tenant + source + relative path`. Before parsing or chunking, it compares both the document revision and the versioned chunking configuration hash so unchanged runs skip work. A file-level read, UTF-8, or chunking failure leaves any prior revision and its chunks in place while successful changes commit in the same run. Before committing, the importer verifies that the source root still points to the scanned directory. If every file failed, it returns the failure report and rolls back.
@@ -39,7 +46,7 @@ flowchart TD
 
 ## Keyword search and evaluation (Phase 2)
 
-After a committed import, `hrr ingest` compares the BLAKE3 corpus fingerprint stored alongside `keyword-index/` against `corpus.sqlite3` and rebuilds the Tantivy index if stale or missing (serialized with `flock`, built from one read-only SQLite snapshot into a unique staging directory, verified, and exchanged atomically on Linux via `RENAME_EXCHANGE`). `hrr search` performs the same freshness check before applying mandatory tenant and optional source filters, and `src/bm25.rs` provides the in-memory reference BM25 scorer with deterministic tie-breaking. `hrr eval` hashes and parses `questions.jsonl` from a single read, reads evidence validation, the corpus fingerprint, and ideal DCG grades from one short SQLite snapshot before releasing the read transaction, then opens a pinned (`ReloadPolicy::Manual`) Tantivy reader, fingerprint, and directory size together under a shared publication lock (if stale, rebuilding and opening under the exclusive lock and returning `ConcurrentUpdate` if that post-rebuild fingerprint still differs from the SQLite snapshot). A copied data directory that omits `keyword-index.lock` needs a writable parent directory so the lock file can be created. Unavailable modes (`vector`, `hybrid`) are reported explicitly until Phases 3 and 4 land.
+After a committed import, `hrr ingest` compares the BLAKE3 corpus fingerprint stored alongside `keyword-index/` against `corpus.sqlite3` and rebuilds the Tantivy index if stale or missing (serialized with `flock`, built from one read-only SQLite snapshot into a unique staging directory, verified, and exchanged atomically on Linux via `RENAME_EXCHANGE`). `hrr search` performs the same freshness check before applying mandatory tenant and optional source filters. `hrr eval` hashes and parses `questions.jsonl` from a single read, reads evidence validation, the corpus fingerprint, and ideal DCG grades from one short SQLite snapshot before releasing the read transaction, then opens a pinned (`ReloadPolicy::Manual`) Tantivy reader, fingerprint, and directory size together under a shared publication lock (if stale, rebuilding and opening under the exclusive lock and returning `ConcurrentUpdate` if that post-rebuild fingerprint still differs from the SQLite snapshot). A copied data directory that omits `keyword-index.lock` needs a writable parent directory so the lock file can be created. Unavailable modes (`vector`, `hybrid`) are reported explicitly until Phases 3 and 4 land.
 
 ```mermaid
 flowchart TD
@@ -53,17 +60,33 @@ flowchart TD
     Score --> Eval["Score Recall@5, Hit@5, MRR, nDCG@5 vs pinned SQLite grades"]
 ```
 
-## CPU passage embedding (Phase 3)
+## CPU passage and query embeddings (Phase 3)
 
-The optional `embeddings` feature exposes a library encoder that loads the pinned BGE tokenizer and ONNX artifact into a CPU session. The reference test exercises one passage end to end. Ingestion and search still follow the Phase 1 and 2 paths above.
+The optional `embeddings` feature exposes a library encoder that loads the pinned BGE tokenizer and ONNX artifact into a CPU session. Passage batches are padded to their longest sequence and return vectors in input order. The query path prepends BGE’s retrieval instruction before tokenization and length validation. Ingestion and search still follow the Phase 1 and 2 paths above.
 
 ```mermaid
 flowchart TD
-    Text["One passage"] --> Tokens["Tokenize with special tokens and check the length"]
-    Tokens --> Inputs["Build input IDs, attention mask and token type IDs"]
+    Passages["Passage batch"] --> Tokens["Tokenize with special tokens and check each length"]
+    Query["One query"] --> Instruction["Prepend the retrieval instruction"]
+    Instruction --> Tokens
+    Tokens --> Pad["Right-pad to the longest sequence"]
+    Pad --> Inputs["Build input IDs, attention masks and token type IDs"]
     Inputs --> Model["Run BGE on CPU"]
-    Model --> CLS["Take the first token from the last hidden state"]
-    CLS --> Vector["L2-normalize the 384-element vector"]
+    Model --> CLS["Take the first token from each sequence's last hidden state"]
+    CLS --> Vector["L2-normalize each 384-element vector"]
+```
+
+## Exact vector search (Phase 3)
+
+The library stores a supplied set of chunk embeddings in a fresh directory as fixed-width rows in `vectors.f32`, with occurrence-to-row mappings in `vector-map.sqlite3`. It reopens both files and validates the rows and references. The loaded index groups references by tenant and source. A search scans only eligible references, scores each by dot product, and retains up to 50 candidates. Corpus-to-vector builds and CLI search are the next integration step.
+
+```mermaid
+flowchart LR
+    Snapshot["Vector file and SQLite mapping"] --> Open["Load and validate rows"]
+    Open --> Filter["Select tenant and sources"]
+    Query["Query vector"] --> Score["Score eligible rows"]
+    Filter --> Score
+    Score --> Heap["Keep the best 50"]
 ```
 
 ## Planned hybrid search

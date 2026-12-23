@@ -4,12 +4,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
+use crate::corpus::{corpus_fingerprint, open_for_read};
 use crate::keyword::{
-    IndexSnapshot, KeywordError, KeywordIndex, build_and_open_snapshot, corpus_fingerprint,
-    open_snapshot,
+    IndexSnapshot, KeywordError, KeywordIndex, build_and_open_snapshot, open_snapshot,
 };
 
 /// Errors produced when loading evaluation configs/questions or running evaluation.
@@ -726,12 +726,7 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
         .filter(|question| config.split == "all" || question.split == config.split)
         .collect();
 
-    let mut connection = Connection::open_with_flags(
-        config
-            .data_dir
-            .join("corpus.sqlite3"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
+    let mut connection = open_for_read(&config.data_dir)?;
     // Pin one brief read snapshot so validation, fingerprint, and ideal DCG agree, then
     // release it before opening Tantivy or scoring so concurrent ingests are not blocked.
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;

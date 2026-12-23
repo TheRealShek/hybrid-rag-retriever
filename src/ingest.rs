@@ -1,5 +1,4 @@
 mod files;
-mod store;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::chunking::{
     ChunkError, Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH,
 };
+use crate::corpus;
 use crate::discovery::{DiscoveryError, scan_source};
 use crate::parsing::{DocumentFormat, parse_document};
 
@@ -92,10 +92,14 @@ pub fn ingest_with_chunker(
 
     let (discovered, root_fd) = scan_source(root).map_err(IngestError::Discovery)?;
     let data_dir = files::prepare_data_dir(data_dir, &discovered.root)?;
-    let mut connection = store::open(&data_dir)?;
+    let mut connection = corpus::open_for_write(&data_dir)?;
     let mut transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    store::bind_source(&transaction, tenant, source, &discovered.root)?;
+    if let Some(bound_root) = corpus::bind_source(&transaction, tenant, source, &discovered.root)? {
+        return Err(IngestError::InvalidInput(format!(
+            "tenant {tenant:?}, source {source:?} is already bound to {bound_root:?}"
+        )));
+    }
     let max_document_bytes =
         transaction.limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH)? as u64;
     let config_hash = chunker.config_hash();
@@ -124,13 +128,13 @@ pub fn ingest_with_chunker(
             };
 
         let revision = *blake3::hash(&bytes).as_bytes();
-        let key = store::DocumentKey {
+        let key = corpus::DocumentKey {
             tenant,
             source,
             relative_path: &relative_path,
         };
-        let state = store::check_document_state(&transaction, &key, &revision, config_hash)?;
-        if matches!(state, store::PreviousState::Unchanged) {
+        let state = corpus::check_document_state(&transaction, &key, &revision, config_hash)?;
+        if matches!(state, corpus::PreviousState::Unchanged) {
             report.unchanged += 1;
             continue;
         }
@@ -166,7 +170,7 @@ pub fn ingest_with_chunker(
             }
         };
 
-        match store::save_document_and_chunks(
+        match corpus::save_document_and_chunks(
             &mut transaction,
             &key,
             &bytes,
@@ -175,11 +179,11 @@ pub fn ingest_with_chunker(
             &chunks,
             state,
         ) {
-            Ok(store::Change::Added) => {
+            Ok(corpus::Change::Added) => {
                 report.added += 1;
                 report.chunks_written += chunks.len();
             }
-            Ok(store::Change::Updated) => {
+            Ok(corpus::Change::Updated) => {
                 report.updated += 1;
                 report.chunks_written += chunks.len();
             }
@@ -245,7 +249,7 @@ mod tests {
             Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), DEFAULT_MAX_TOKENS).unwrap();
         ingest_with_chunker(&root, "rust", "book", &data_dir, &chunker).unwrap();
 
-        let connection = store::open(&data_dir).unwrap();
+        let connection = corpus::open_for_write(&data_dir).unwrap();
         let limit = connection
             .limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH)
             .unwrap();

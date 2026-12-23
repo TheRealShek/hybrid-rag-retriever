@@ -4,15 +4,17 @@ use std::path::{Path, PathBuf};
 
 use ort::session::Session;
 use ort::value::Tensor;
-use tokenizers::Tokenizer;
+use tokenizers::utils::padding::pad_encodings;
+use tokenizers::{Encoding, PaddingParams, Tokenizer};
 
+use super::EMBEDDING_DIMENSIONS;
 use crate::DEFAULT_TOKENIZER_BLAKE3;
 
 const MODEL_BLAKE3: &str = "a85e4bee6a35baf214890310353795aa2bd220484d6237db953e841d7b10cb20";
 const MAX_INPUT_TOKENS: usize = 512;
-const EMBEDDING_DIMENSIONS: usize = 384;
+const QUERY_INSTRUCTION: &str = "Represent this sentence for searching relevant passages: ";
 
-/// Failure while loading or running the pinned BGE passage encoder.
+/// Failure while loading or running the pinned BGE encoder.
 #[derive(Debug, thiserror::Error)]
 pub enum EmbeddingError {
     #[error("could not read embedding artifact {path}")]
@@ -33,15 +35,15 @@ pub enum EmbeddingError {
     RuntimeLoad(#[from] ort::LoadDynamicError),
     #[error("ONNX Runtime: {0}")]
     Runtime(#[from] ort::Error),
-    #[error("passage has {count} tokens with special tokens, exceeding {MAX_INPUT_TOKENS}")]
+    #[error("embedding input has {count} tokens, exceeding {MAX_INPUT_TOKENS}")]
     InputTooLong { count: usize },
-    #[error("expected last_hidden_state with shape [1, {token_count}, {EMBEDDING_DIMENSIONS}]")]
+    #[error("unexpected last_hidden_state for sequence length {token_count}")]
     OutputShape { token_count: usize },
     #[error("embedding has a zero or non-finite norm")]
     InvalidNorm,
 }
 
-/// Single-passage CPU encoder for the pinned BGE-small-en-v1.5 ONNX export.
+/// CPU passage and query encoder for the pinned BGE-small-en-v1.5 ONNX export.
 pub struct BgePassageEncoder {
     tokenizer: Tokenizer,
     session: Session,
@@ -86,29 +88,99 @@ impl BgePassageEncoder {
         &mut self,
         passage: &str,
     ) -> Result<[f32; EMBEDDING_DIMENSIONS], EmbeddingError> {
+        self.embed_one(passage)
+    }
+
+    /// Encode a batch of passages in input order, padding to the longest passage.
+    ///
+    /// An empty batch returns an empty vector.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any passage exceeds 512 tokens including special
+    /// tokens, tokenization fails, or inference fails or produces an invalid vector.
+    pub fn embed_passages(
+        &mut self,
+        passages: &[&str],
+    ) -> Result<Vec<[f32; EMBEDDING_DIMENSIONS]>, EmbeddingError> {
+        if passages.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut encodings = passages
+            .iter()
+            .map(|passage| self.encode_input(passage))
+            .collect::<Result<Vec<_>, _>>()?;
+        // BGE's BERT tokenizer uses right padding with [PAD] and type ID 0.
+        pad_encodings(&mut encodings, &PaddingParams::default())
+            .map_err(|error| EmbeddingError::Tokenizer(error.to_string()))?;
+
+        self.embed_encodings(&encodings)
+    }
+
+    /// Encode one query with the BGE English retrieval instruction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query exceeds 512 tokens including the instruction
+    /// and special tokens, tokenization fails, or inference fails or produces an
+    /// invalid vector.
+    pub fn embed_query(
+        &mut self,
+        query: &str,
+    ) -> Result<[f32; EMBEDDING_DIMENSIONS], EmbeddingError> {
+        self.embed_one(&format!("{QUERY_INSTRUCTION}{query}"))
+    }
+
+    fn embed_one(&mut self, text: &str) -> Result<[f32; EMBEDDING_DIMENSIONS], EmbeddingError> {
+        let encoding = self.encode_input(text)?;
+        let token_count = encoding.len();
+        self.embed_encodings(&[encoding])?
+            .pop()
+            .ok_or(EmbeddingError::OutputShape { token_count })
+    }
+
+    fn encode_input(&self, text: &str) -> Result<Encoding, EmbeddingError> {
         let encoding = self
             .tokenizer
-            .encode(passage, true)
+            .encode(text, true)
             .map_err(|error| EmbeddingError::Tokenizer(error.to_string()))?;
         let token_count = encoding.len();
         if token_count > MAX_INPUT_TOKENS {
             return Err(EmbeddingError::InputTooLong { count: token_count });
         }
 
-        let make_tensor = |values: &[u32]| {
-            let values: Vec<i64> = values
-                .iter()
-                .copied()
-                .map(i64::from)
-                .collect();
-            Tensor::from_array(([1, token_count], values))
+        Ok(encoding)
+    }
+
+    /// Run ONNX over nonempty encodings of equal length, including any padding.
+    fn embed_encodings(
+        &mut self,
+        encodings: &[Encoding],
+    ) -> Result<Vec<[f32; EMBEDDING_DIMENSIONS]>, EmbeddingError> {
+        let batch_size = encodings.len();
+        let token_count = encodings[0].len();
+
+        // The ONNX inputs store one contiguous row per passage, including padding.
+        let make_tensor = |field: fn(&Encoding) -> &[u32]| {
+            let mut values = Vec::with_capacity(batch_size * token_count);
+            for encoding in encodings {
+                values.extend(
+                    field(encoding)
+                        .iter()
+                        .copied()
+                        .map(i64::from),
+                );
+            }
+            Tensor::from_array(([batch_size, token_count], values))
         };
+
         let outputs = self
             .session
             .run(ort::inputs! {
-                "input_ids" => make_tensor(encoding.get_ids())?,
-                "attention_mask" => make_tensor(encoding.get_attention_mask())?,
-                "token_type_ids" => make_tensor(encoding.get_type_ids())?,
+                "input_ids" => make_tensor(Encoding::get_ids)?,
+                "attention_mask" => make_tensor(Encoding::get_attention_mask)?,
+                "token_type_ids" => make_tensor(Encoding::get_type_ids)?,
             })?;
 
         let shape_error = || EmbeddingError::OutputShape { token_count };
@@ -116,14 +188,26 @@ impl BgePassageEncoder {
             .get("last_hidden_state")
             .ok_or_else(shape_error)?;
         let (shape, values) = hidden_state.try_extract_tensor::<f32>()?;
-        if **shape != [1, token_count as i64, EMBEDDING_DIMENSIONS as i64] {
+        if **shape
+            != [
+                batch_size as i64,
+                token_count as i64,
+                EMBEDDING_DIMENSIONS as i64,
+            ]
+        {
             return Err(shape_error());
         }
 
-        let first_token = values
-            .first_chunk::<EMBEDDING_DIMENSIONS>()
-            .ok_or_else(shape_error)?;
-        normalize(first_token)
+        // Each output row starts with the CLS vector, followed by every other token.
+        values
+            .chunks_exact(token_count * EMBEDDING_DIMENSIONS)
+            .map(|passage| {
+                let first_token = passage
+                    .first_chunk::<EMBEDDING_DIMENSIONS>()
+                    .ok_or_else(shape_error)?;
+                normalize(first_token)
+            })
+            .collect()
     }
 }
 

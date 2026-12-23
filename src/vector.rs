@@ -1,0 +1,411 @@
+#[cfg(feature = "embeddings")]
+mod embedding;
+
+#[cfg(feature = "embeddings")]
+pub use embedding::{BgePassageEncoder, EmbeddingError};
+
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BinaryHeap};
+use std::fs::{self, File};
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags, params};
+
+use crate::corpus::ChunkLocation;
+use crate::search::{DEFAULT_CANDIDATE_LIMIT, compare_ranked_hits};
+
+pub(crate) const EMBEDDING_DIMENSIONS: usize = 384;
+const ROW_BYTES: usize = EMBEDDING_DIMENSIONS * size_of::<f32>();
+const MAPPING_FILE: &str = "vector-map.sqlite3";
+const VECTORS_FILE: &str = "vectors.f32";
+const SCHEMA: &str = "
+    CREATE TABLE occurrences (
+        tenant_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        revision BLOB NOT NULL CHECK (length(revision) = 32),
+        start_byte INTEGER NOT NULL CHECK (start_byte >= 0),
+        end_byte INTEGER NOT NULL CHECK (end_byte > start_byte),
+        vector_row INTEGER NOT NULL CHECK (vector_row >= 0),
+        PRIMARY KEY (tenant_id, source_id, relative_path, revision, start_byte, end_byte)
+    ) STRICT;";
+
+/// Corpus location used as the identity of a vector search hit.
+pub type VectorOccurrence = ChunkLocation;
+
+/// One occurrence and its unit-length embedding to store.
+pub struct VectorDocument {
+    pub occurrence: VectorOccurrence,
+    pub embedding: [f32; EMBEDDING_DIMENSIONS],
+}
+
+/// A matching occurrence and its cosine similarity to the query vector.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VectorHit<'a> {
+    pub occurrence: &'a VectorOccurrence,
+    pub score: f32,
+}
+
+/// Errors from storing, opening or searching an exact vector index.
+#[derive(Debug, thiserror::Error)]
+pub enum VectorError {
+    #[error("vector index I/O: {0}")]
+    Io(#[from] io::Error),
+    #[error("vector occurrence mapping: {0}")]
+    Database(#[from] rusqlite::Error),
+    #[error("invalid vector occurrence")]
+    InvalidOccurrence,
+    #[error("expected a finite unit-length vector")]
+    InvalidVector,
+    #[error("invalid vector file or occurrence row mapping")]
+    InvalidRow,
+    #[error("vector search requires a tenant and nonblank source IDs")]
+    InvalidScope,
+}
+
+struct RowReference {
+    row_index: usize,
+    occurrence: VectorOccurrence,
+}
+
+type Sources = BTreeMap<String, Vec<RowReference>>;
+
+/// A loaded vector snapshot with exact search over the requested tenant and sources.
+pub struct VectorIndex {
+    vectors: Vec<[f32; EMBEDDING_DIMENSIONS]>,
+    tenants: BTreeMap<String, Sources>,
+}
+
+impl VectorIndex {
+    /// Write embeddings and their occurrence mapping in a fresh directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the directory exists, a document is invalid, or writing
+    /// fails. A write failure cleans up the directory when possible.
+    pub fn create(
+        directory: &Path,
+        documents: impl IntoIterator<Item = VectorDocument>,
+    ) -> Result<(), VectorError> {
+        fs::create_dir(directory)?;
+        let mapping_path = directory.join(MAPPING_FILE);
+        let vectors_path = directory.join(VECTORS_FILE);
+        let mut created_files = Vec::with_capacity(2);
+        let result = (|| -> Result<(), VectorError> {
+            drop(File::create_new(&mapping_path)?);
+            created_files.push(&mapping_path);
+            let vectors = File::create_new(&vectors_path)?;
+            created_files.push(&vectors_path);
+
+            write_snapshot(&mapping_path, vectors, documents)
+        })();
+        result.inspect_err(|_| {
+            for path in created_files {
+                let _ = fs::remove_file(path);
+            }
+            let _ = fs::remove_dir(directory);
+        })
+    }
+
+    /// Load and validate a persisted vector snapshot and its references.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for missing or inconsistent files, malformed records, or
+    /// invalid vectors.
+    pub fn open(directory: &Path) -> Result<Self, VectorError> {
+        let connection = Connection::open_with_flags(
+            directory.join(MAPPING_FILE),
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let mut statement = connection.prepare(
+            "SELECT tenant_id, source_id, relative_path, revision, start_byte, end_byte, vector_row
+             FROM occurrences ORDER BY vector_row",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut file = BufReader::new(File::open(directory.join(VECTORS_FILE))?);
+        let mut index = Self {
+            vectors: Vec::new(),
+            tenants: BTreeMap::new(),
+        };
+
+        while let Some(row) = rows.next()? {
+            let occurrence = VectorOccurrence {
+                tenant_id: row.get(0)?,
+                source_id: row.get(1)?,
+                relative_path: row.get(2)?,
+                revision: row.get(3)?,
+                start_byte: read_offset(row, 4)?,
+                end_byte: read_offset(row, 5)?,
+            };
+            validate_occurrence(&occurrence)?;
+            let row_index = read_offset(row, 6)?;
+            match row_index.cmp(
+                &index
+                    .vectors
+                    .len(),
+            ) {
+                Ordering::Less => {}
+                Ordering::Equal => index
+                    .vectors
+                    .push(read_vector(&mut file)?),
+                Ordering::Greater => return Err(VectorError::InvalidRow),
+            }
+
+            index
+                .tenants
+                .entry(
+                    occurrence
+                        .tenant_id
+                        .clone(),
+                )
+                .or_default()
+                .entry(
+                    occurrence
+                        .source_id
+                        .clone(),
+                )
+                .or_default()
+                .push(RowReference {
+                    row_index,
+                    occurrence,
+                });
+        }
+
+        if file.read(&mut [0])? != 0 {
+            return Err(VectorError::InvalidRow);
+        }
+
+        Ok(index)
+    }
+
+    /// Return up to 50 matches, best first. An empty source slice selects all
+    /// sources within the tenant.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the scope has blank IDs or the query is not a finite,
+    /// unit-length vector.
+    pub fn search(
+        &self,
+        query: &[f32; EMBEDDING_DIMENSIONS],
+        tenant: &str,
+        sources: &[&str],
+    ) -> Result<Vec<VectorHit<'_>>, VectorError> {
+        if tenant
+            .trim()
+            .is_empty()
+            || sources
+                .iter()
+                .any(|source| {
+                    source
+                        .trim()
+                        .is_empty()
+                })
+        {
+            return Err(VectorError::InvalidScope);
+        }
+
+        validate_vector(query)?;
+        let Some(tenant_sources) = self
+            .tenants
+            .get(tenant)
+        else {
+            return Ok(Vec::new());
+        };
+
+        let mut best = BinaryHeap::with_capacity(DEFAULT_CANDIDATE_LIMIT);
+        for (source, references) in tenant_sources {
+            if !sources.is_empty() && !sources.contains(&source.as_str()) {
+                continue;
+            }
+
+            for reference in references {
+                let similarity: f64 = self.vectors[reference.row_index]
+                    .iter()
+                    .zip(query)
+                    .map(|(&value, &query_value)| f64::from(value) * f64::from(query_value))
+                    .sum();
+                let candidate = Ranked(VectorHit {
+                    score: (similarity as f32).clamp(-1.0, 1.0),
+                    occurrence: &reference.occurrence,
+                });
+                if best.len() < DEFAULT_CANDIDATE_LIMIT {
+                    best.push(candidate);
+                } else if let Some(mut worst) = best.peek_mut()
+                    && candidate < *worst
+                {
+                    *worst = candidate;
+                }
+            }
+        }
+
+        Ok(best
+            .into_sorted_vec()
+            .into_iter()
+            .map(|ranked| ranked.0)
+            .collect())
+    }
+}
+
+fn write_snapshot(
+    mapping_path: &Path,
+    vectors: File,
+    documents: impl IntoIterator<Item = VectorDocument>,
+) -> Result<(), VectorError> {
+    let mut connection = Connection::open_with_flags(
+        mapping_path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    let transaction = connection.transaction()?;
+    transaction.execute_batch(SCHEMA)?;
+    let mut file = BufWriter::new(vectors);
+
+    {
+        let mut insert =
+            transaction.prepare("INSERT INTO occurrences VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+        for (row_index, document) in documents
+            .into_iter()
+            .enumerate()
+        {
+            let occurrence = document.occurrence;
+            validate_occurrence(&occurrence)?;
+            validate_vector(&document.embedding)?;
+            insert.execute(params![
+                occurrence.tenant_id,
+                occurrence.source_id,
+                occurrence.relative_path,
+                occurrence.revision,
+                sqlite_offset(occurrence.start_byte)?,
+                sqlite_offset(occurrence.end_byte)?,
+                sqlite_offset(row_index)?,
+            ])?;
+            for value in document.embedding {
+                file.write_all(&value.to_le_bytes())?;
+            }
+        }
+    }
+
+    // A reader can see the mapping only after the complete vector file is on disk.
+    file.flush()?;
+    file.get_ref()
+        .sync_all()?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn sqlite_offset(offset: usize) -> Result<i64, VectorError> {
+    i64::try_from(offset).map_err(|_| VectorError::InvalidRow)
+}
+
+fn read_offset(row: &rusqlite::Row<'_>, column: usize) -> Result<usize, VectorError> {
+    usize::try_from(row.get::<_, i64>(column)?).map_err(|_| VectorError::InvalidRow)
+}
+
+/// Read exactly one little-endian row, rejecting truncated rows and invalid vectors.
+fn read_vector(file: &mut impl Read) -> Result<[f32; EMBEDDING_DIMENSIONS], VectorError> {
+    let mut bytes = [0; ROW_BYTES];
+    file.read_exact(&mut bytes)
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::UnexpectedEof {
+                VectorError::InvalidRow
+            } else {
+                error.into()
+            }
+        })?;
+
+    let mut vector = [0.0; EMBEDDING_DIMENSIONS];
+    for (value, bytes) in vector
+        .iter_mut()
+        .zip(
+            bytes
+                .as_chunks::<4>()
+                .0,
+        )
+    {
+        *value = f32::from_le_bytes(*bytes);
+    }
+    validate_vector(&vector)?;
+    Ok(vector)
+}
+
+fn validate_vector(vector: &[f32; EMBEDDING_DIMENSIONS]) -> Result<(), VectorError> {
+    let norm_squared: f64 = vector
+        .iter()
+        .map(|&value| f64::from(value).powi(2))
+        .sum();
+    if (norm_squared - 1.0).abs() <= 1e-5 {
+        Ok(())
+    } else {
+        Err(VectorError::InvalidVector)
+    }
+}
+
+fn validate_occurrence(occurrence: &VectorOccurrence) -> Result<(), VectorError> {
+    if occurrence
+        .tenant_id
+        .trim()
+        .is_empty()
+        || occurrence
+            .source_id
+            .trim()
+            .is_empty()
+        || occurrence
+            .relative_path
+            .is_empty()
+        || occurrence.start_byte >= occurrence.end_byte
+    {
+        return Err(VectorError::InvalidOccurrence);
+    }
+
+    Ok(())
+}
+
+/// The heap keeps its worst retained match at the root.
+struct Ranked<'a>(VectorHit<'a>);
+
+impl Ord for Ranked<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        fn key<'a>(hit: &VectorHit<'a>) -> (f32, &'a str, &'a str, usize, usize) {
+            let occurrence = hit.occurrence;
+            (
+                hit.score,
+                occurrence
+                    .source_id
+                    .as_str(),
+                occurrence
+                    .relative_path
+                    .as_str(),
+                occurrence.start_byte,
+                occurrence.end_byte,
+            )
+        }
+
+        compare_ranked_hits(key(&self.0), key(&other.0)).then_with(|| {
+            self.0
+                .occurrence
+                .revision
+                .cmp(
+                    &other
+                        .0
+                        .occurrence
+                        .revision,
+                )
+        })
+    }
+}
+
+impl PartialOrd for Ranked<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Ranked<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Ranked<'_> {}

@@ -97,6 +97,8 @@ Use one local data directory per indexing configuration. A small SQLite catalog 
 
 Store vectors as contiguous little-endian 384-element `f32` rows. SQLite maps each occurrence to its vector row and holds the tenant and source IDs. Load the rows and a compact list of eligible row references per tenant and source into memory. Fetch passage text only for selected results. Reject invalid offsets, wrong dimensions, missing references and non-finite values.
 
+The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. Building this snapshot from the ingested corpus and connecting it to CLI search and evaluation are separate integration steps. The published generation and manifest design below remains Phase 5 work.
+
 ### Publishing an update
 
 1. Take an exclusive writer file lock for the data directory. Reject a second writer as busy. Read the active generation and stage changes under a fresh ID. Skip publication when nothing changed.
@@ -128,7 +130,7 @@ Implement a small reference BM25 scorer to learn how term frequency, document fr
 
 ## Local inference
 
-The first Phase 3 checkpoint is available through the optional `embeddings` library feature. It verifies the bundled tokenizer and the ONNX artifact by BLAKE3, then encodes a single passage on CPU. See the [CPU reference check](../README.md#check-the-cpu-embedding) for artifact setup and the reference test.
+The optional `embeddings` library feature verifies the bundled tokenizer and the ONNX artifact by BLAKE3, then encodes passage batches and individual queries on CPU. See the [CPU reference check](../README.md#check-the-cpu-embedding) for artifact setup and the reference test.
 
 Use ONNX Runtime directly through Rust’s `ort` crate. Handle tokenization, batching, tensor inputs, pooling when the model requires it and normalization in the embedding pipeline.
 
@@ -233,8 +235,10 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 ### Phase 3. Embeddings and vector search
 
 - [x] Run one passage through pinned BGE on CPU and compare its normalized vector with a PyTorch reference.
-- [ ] Run BGE locally with batching, normalization, CPU and optional CUDA. Test device fallback.
-- [ ] Persist vectors, implement scoped exact search and compare it with BM25 on the same development questions.
+- [x] Verify padded passage batches and instructed queries against PyTorch on CPU.
+- [ ] Add optional CUDA inference and test device fallback.
+- [x] Persist supplied vectors and run scoped exact search in the library.
+- [ ] Build the vector snapshot from ingested chunks, connect it to search and compare vector search with BM25 on the same development questions.
 - [ ] **Done** when embeddings match reference vectors within tolerance, neighbors match a full sort and benchmarks identify the hardware actually used.
 
 ### Phase 4. Hybrid retrieval
