@@ -28,6 +28,12 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Index text** is the text a retrieval method uses to find a chunk. It can include context alongside the original passage.
 
+**Embedding** is a numeric vector produced by a model from text. Vector search compares embeddings to rank passages by similarity.
+
+**CLS pooling** uses the model output for the first special token (`[CLS]`) as the vector for the entire input.
+
+**L2 normalization** scales a vector to length one, so the dot product between two normalized vectors equals their cosine similarity.
+
 **Candidate** is a chunk a retrieval method selects for possible inclusion in the final results.
 
 **Token budget** is the maximum number of tokens the caller allows for retrieved material.

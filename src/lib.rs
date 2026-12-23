@@ -1,6 +1,8 @@
 mod bm25;
 mod chunking;
 mod discovery;
+#[cfg(feature = "embeddings")]
+mod embedding;
 mod eval;
 mod ingest;
 mod keyword;
@@ -14,6 +16,8 @@ pub use chunking::{
     DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
 };
 pub use discovery::{DiscoveredSource, DiscoveryError, discover_source};
+#[cfg(feature = "embeddings")]
+pub use embedding::{BgePassageEncoder, EmbeddingError};
 pub use eval::{
     CategorySummary, EvalConfig, EvalError, EvalQuestion, EvalReport, EvidenceSpan, ModeReport,
     QuestionMetrics, RankedSpan, load_questions, run_eval, score_question,

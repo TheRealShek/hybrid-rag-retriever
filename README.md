@@ -2,7 +2,7 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. Dense vector and hybrid search are planned.
+Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. Phase 3 has a single-passage CPU encoder in the library. Dense vector and hybrid search are planned.
 
 ## Try it
 
@@ -25,6 +25,16 @@ cargo run --locked -- eval --config experiments/baseline.toml
 ```
 
 Use `--data-dir` to choose a directory outside the source tree, `--tokenizer` on `ingest` to pass an alternate local `tokenizer.json`, and `--json` for machine-readable output on stdout. Run `ingest` again to see unchanged files counted without creating duplicate documents or chunks. The draft questions in `evals/questions.jsonl` are marked `llm_draft_verified_offsets` until manually reviewed.
+
+## Check the CPU embedding
+
+Download the [pinned BGE ONNX export](https://huggingface.co/BAAI/bge-small-en-v1.5/blob/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/onnx/model.onnx) and use a trusted ONNX Runtime CPU shared library that supports API 24 (ONNX Runtime 1.24). Set `HRR_BGE_MODEL` to the location of the export and `ORT_DYLIB_PATH` to the shared library. From the repository root, run:
+
+```sh
+cargo test --locked --features embeddings --test embedding cpu_passage_matches_pytorch -- --ignored --nocapture
+```
+
+The check uses the bundled tokenizer and compares the 384-element output for “Tokio tasks run concurrently.” with the fixture from the same BGE revision's `model.safetensors`. The reference uses Transformers 4.57.6 and PyTorch 2.16.0 on CPU, taking and normalizing the first token of `last_hidden_state`. The minimum cosine agreement is `0.999`.
 
 ## Project docs
 

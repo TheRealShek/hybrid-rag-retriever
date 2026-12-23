@@ -53,6 +53,19 @@ flowchart TD
     Score --> Eval["Score Recall@5, Hit@5, MRR, nDCG@5 vs pinned SQLite grades"]
 ```
 
+## CPU passage embedding (Phase 3)
+
+The optional `embeddings` feature exposes a library encoder that loads the pinned BGE tokenizer and ONNX artifact into a CPU session. The reference test exercises one passage end to end. Ingestion and search still follow the Phase 1 and 2 paths above.
+
+```mermaid
+flowchart TD
+    Text["One passage"] --> Tokens["Tokenize with special tokens and check the length"]
+    Tokens --> Inputs["Build input IDs, attention mask and token type IDs"]
+    Inputs --> Model["Run BGE on CPU"]
+    Model --> CLS["Take the first token from the last hidden state"]
+    CLS --> Vector["L2-normalize the 384-element vector"]
+```
+
 ## Planned hybrid search
 
 The planned hybrid path (Phases 3 and 4) adds dense BGE vectors alongside the implemented BM25 path and applies the same tenant and optional source scope to both rankings before either method takes its top results. Immutable multi-generation publication lands in Phase 5.
