@@ -2,7 +2,7 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search from the CLI. Vector evaluation and hybrid search are planned.
+Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search and evaluation from the CLI. Hybrid search is planned.
 
 ## Try it
 
@@ -62,6 +62,16 @@ Inspect the chunk-to-row mapping from a default build:
 ```sh
 sqlite3 -readonly -header -column .hrr/vectors/vector-map.sqlite3 'SELECT tenant_id, source_id, relative_path, start_byte, end_byte, vector_row FROM occurrences ORDER BY vector_row LIMIT 5;'
 ```
+
+## Compare BM25 and vector retrieval
+
+With the baseline corpora ingested and a matching vector snapshot built, run:
+
+```sh
+cargo run --locked --features embeddings -- eval --config experiments/baseline.toml
+```
+
+The development split scores both retrievers against the same labeled byte ranges. Add `--json` for per-question candidates, latency percentiles, and the pinned model, CPU device, and snapshot fingerprint. For vector results, latency includes query embedding and ranking. BM25 latency covers keyword retrieval. Neither includes opening the index or scoring the metrics. `--snapshot PATH` selects a nondefault vector snapshot. Vector runs accept up to 50 candidates per question. The default build without `embeddings` still runs the keyword baseline. Hybrid is reported as unavailable. The bundled labels are drafts, so treat the comparison as exploratory.
 
 ## Project docs
 

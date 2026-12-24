@@ -52,6 +52,10 @@ pub(crate) enum Command {
     Eval {
         #[arg(long)]
         config: PathBuf,
+        /// Override the vector snapshot path for a vector evaluation.
+        #[cfg(feature = "embeddings")]
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
     },
 }
 

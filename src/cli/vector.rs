@@ -8,7 +8,7 @@ use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, EmbeddingError, VectorIndex
 
 use super::{CliExit, validate_query};
 
-fn encoder() -> Result<BgePassageEncoder, CliExit> {
+pub(super) fn encoder() -> Result<BgePassageEncoder, CliExit> {
     let model = std::env::var_os("HRR_BGE_MODEL")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {

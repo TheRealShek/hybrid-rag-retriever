@@ -5,14 +5,45 @@ use hrr::{EvalReport, IngestReport, KeywordHit};
 
 pub(super) fn write_eval_report(report: &EvalReport, json: bool) -> io::Result<()> {
     let mut output = io::stdout().lock();
-
-    // Return after writing the machine-readable report.
     if json {
-        serde_json::to_writer_pretty(&mut output, report).map_err(io::Error::other)?;
-        writeln!(output)?;
-        return output.flush();
+        return write_eval_json(&mut output, report);
     }
 
+    write_eval_text(&mut output, report)?;
+    output.flush()
+}
+
+#[cfg(feature = "embeddings")]
+pub(super) fn write_vector_eval_report(
+    report: &hrr::VectorEvalReport,
+    json: bool,
+) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    if json {
+        return write_eval_json(&mut output, report);
+    }
+
+    write_eval_text(&mut output, &report.report)?;
+    writeln!(
+        output,
+        "  Vector model={} device={}",
+        report
+            .vector
+            .model,
+        report
+            .vector
+            .device
+    )?;
+    output.flush()
+}
+
+fn write_eval_json(output: &mut impl Write, report: &impl serde::Serialize) -> io::Result<()> {
+    serde_json::to_writer_pretty(&mut *output, report).map_err(io::Error::other)?;
+    writeln!(output)?;
+    output.flush()
+}
+
+fn write_eval_text(output: &mut impl Write, report: &EvalReport) -> io::Result<()> {
     writeln!(
         output,
         "Eval split={} result_limit={} candidate_limit={}",
@@ -73,7 +104,7 @@ pub(super) fn write_eval_report(report: &EvalReport, json: bool) -> io::Result<(
             }
         }
     }
-    output.flush()
+    Ok(())
 }
 
 pub(super) fn write_search_results(

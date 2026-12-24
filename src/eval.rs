@@ -1,3 +1,9 @@
+#[cfg(feature = "embeddings")]
+mod vector;
+
+#[cfg(feature = "embeddings")]
+pub use vector::{VectorEvalError, VectorEvalMetadata, VectorEvalReport, run_eval_with_vectors};
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -331,6 +337,17 @@ fn validate_question(
     }
     if matches!(&question.sources, Some(list) if list.is_empty()) {
         return Err(invalid("explicit sources list must not be empty".into()));
+    }
+    if let Some(sources) = &question.sources
+        && sources
+            .iter()
+            .any(|source| {
+                source
+                    .trim()
+                    .is_empty()
+            })
+    {
+        return Err(invalid("source IDs must not be blank".into()));
     }
 
     let mut seen_labels = HashSet::new();
@@ -714,37 +731,75 @@ fn count_duplicate_slots(hits: &[RankedSpan]) -> usize {
 /// verification, the corpus changes between snapshot capture and index opening
 /// (`EvalError::ConcurrentUpdate`), or BM25 search fails.
 pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
-    // Phase 1: load, hash, and validate questions, then read and release one SQLite snapshot.
-    config.validate()?;
-    let questions_content = fs::read_to_string(&config.questions_path)?;
-    let questions_blake3 = blake3::hash(questions_content.as_bytes())
-        .to_hex()
-        .to_string();
-    let all_questions = parse_questions_str(&questions_content)?;
-    let questions: Vec<EvalQuestion> = all_questions
-        .into_iter()
-        .filter(|question| config.split == "all" || question.split == config.split)
-        .collect();
+    let dataset = EvalDataset::load(
+        config,
+        #[cfg(feature = "embeddings")]
+        false,
+    )?;
+    evaluate_modes(config, dataset, None)
+}
 
-    let mut connection = open_for_read(&config.data_dir)?;
-    // Pin one brief read snapshot so validation, fingerprint, and ideal DCG agree, then
-    // release it before opening Tantivy or scoring so concurrent ingests are not blocked.
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-    validate_evidence_against_sqlite(&transaction, &questions)?;
-    let corpus_digest = corpus_fingerprint(&transaction)?;
-    let mut corpus_grades_by_question = Vec::with_capacity(questions.len());
-    for question in &questions {
-        let grades = if question.answerable {
-            load_corpus_chunk_grades(&transaction, question)?
-        } else {
-            Vec::new()
-        };
-        corpus_grades_by_question.push(grades);
+struct EvalDataset {
+    questions: Vec<EvalQuestion>,
+    corpus_grades_by_question: Vec<Vec<u8>>,
+    corpus_digest: String,
+    questions_blake3: String,
+    #[cfg(feature = "embeddings")]
+    vector_digest: Option<String>,
+}
+
+impl EvalDataset {
+    fn load(
+        config: &EvalConfig,
+        #[cfg(feature = "embeddings")] include_vectors: bool,
+    ) -> Result<Self, EvalError> {
+        // Phase 1: load, hash, and validate questions, then read and release one SQLite snapshot.
+        config.validate()?;
+        let questions_content = fs::read_to_string(&config.questions_path)?;
+        let questions_blake3 = blake3::hash(questions_content.as_bytes())
+            .to_hex()
+            .to_string();
+        let all_questions = parse_questions_str(&questions_content)?;
+        let questions: Vec<EvalQuestion> = all_questions
+            .into_iter()
+            .filter(|question| config.split == "all" || question.split == config.split)
+            .collect();
+
+        let mut connection = open_for_read(&config.data_dir)?;
+        // Pin one brief read snapshot so validation, fingerprint, and ideal DCG agree, then
+        // release it before opening Tantivy or scoring so concurrent ingests are not blocked.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        validate_evidence_against_sqlite(&transaction, &questions)?;
+        let corpus_digest = corpus_fingerprint(&transaction)?;
+        #[cfg(feature = "embeddings")]
+        let vector_digest = include_vectors
+            .then(|| crate::search::VectorIndex::fingerprint_corpus(&transaction))
+            .transpose()?;
+        let mut corpus_grades_by_question = Vec::with_capacity(questions.len());
+        for question in &questions {
+            let grades = if question.answerable {
+                load_corpus_chunk_grades(&transaction, question)?
+            } else {
+                Vec::new()
+            };
+            corpus_grades_by_question.push(grades);
+        }
+        Ok(Self {
+            questions,
+            corpus_grades_by_question,
+            corpus_digest,
+            questions_blake3,
+            #[cfg(feature = "embeddings")]
+            vector_digest,
+        })
     }
-    drop(transaction);
-    drop(connection);
+}
 
-    // Phase 2: evaluate each requested mode (marking unbuilt backends explicitly).
+fn evaluate_modes(
+    config: &EvalConfig,
+    dataset: EvalDataset,
+    mut vector_report: Option<ModeReport>,
+) -> Result<EvalReport, EvalError> {
     let mut keyword_index_bytes = None;
     let mut mode_reports = Vec::with_capacity(
         config
@@ -752,6 +807,12 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
             .len(),
     );
     for mode in &config.modes {
+        if mode == "vector"
+            && let Some(report) = vector_report.take()
+        {
+            mode_reports.push(report);
+            continue;
+        }
         if mode != "bm25" {
             mode_reports.push(ModeReport {
                 mode: mode.clone(),
@@ -776,15 +837,10 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
             continue;
         }
 
-        let snapshot = open_bm25_snapshot(&config.data_dir, &corpus_digest)?;
+        let snapshot = open_bm25_snapshot(&config.data_dir, &dataset.corpus_digest)?;
         keyword_index_bytes = Some(snapshot.dir_bytes);
 
-        let per_question = evaluate_bm25_questions(
-            &snapshot.index,
-            &questions,
-            &corpus_grades_by_question,
-            config,
-        )?;
+        let per_question = evaluate_bm25_questions(&snapshot.index, &dataset, config)?;
         mode_reports.push(aggregate_mode_report("bm25", per_question));
     }
 
@@ -795,8 +851,8 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
             .clone(),
         result_limit: config.result_limit,
         candidate_limit: config.candidate_limit,
-        corpus_fingerprint: corpus_digest,
-        questions_blake3,
+        corpus_fingerprint: dataset.corpus_digest,
+        questions_blake3: dataset.questions_blake3,
         hardware: format!(
             "{}/{} ({} threads)",
             std::env::consts::OS,
@@ -827,15 +883,10 @@ fn open_bm25_snapshot(data_dir: &Path, corpus_digest: &str) -> Result<IndexSnaps
 
 fn evaluate_bm25_questions(
     index: &KeywordIndex,
-    questions: &[EvalQuestion],
-    corpus_grades_by_question: &[Vec<u8>],
+    dataset: &EvalDataset,
     config: &EvalConfig,
 ) -> Result<Vec<QuestionMetrics>, EvalError> {
-    let mut per_question = Vec::with_capacity(questions.len());
-    for (question, corpus_grades) in questions
-        .iter()
-        .zip(corpus_grades_by_question)
-    {
+    evaluate_questions(dataset, config.result_limit, |question| {
         let source_refs: Option<Vec<&str>> = question
             .sources
             .as_ref()
@@ -869,12 +920,26 @@ fn evaluate_bm25_questions(
                 score: hit.score,
             })
             .collect();
-        let mut metrics = score_question(question, &candidates, corpus_grades, config.result_limit);
-        metrics.latency_ms = latency_ms;
-        per_question.push(metrics);
-    }
+        Ok((candidates, latency_ms))
+    })
+}
 
-    Ok(per_question)
+fn evaluate_questions<E>(
+    dataset: &EvalDataset,
+    result_limit: usize,
+    mut retrieve: impl FnMut(&EvalQuestion) -> Result<(Vec<RankedSpan>, f64), E>,
+) -> Result<Vec<QuestionMetrics>, E> {
+    dataset
+        .questions
+        .iter()
+        .zip(&dataset.corpus_grades_by_question)
+        .map(|(question, corpus_grades)| {
+            let (candidates, latency_ms) = retrieve(question)?;
+            let mut metrics = score_question(question, &candidates, corpus_grades, result_limit);
+            metrics.latency_ms = latency_ms;
+            Ok(metrics)
+        })
+        .collect()
 }
 
 fn load_corpus_chunk_grades(

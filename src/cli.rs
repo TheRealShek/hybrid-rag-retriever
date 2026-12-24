@@ -161,6 +161,7 @@ pub(super) fn run_eval_cmd(
     config_path: &Path,
     data_dir_override: Option<&Path>,
     json: bool,
+    #[cfg(feature = "embeddings")] snapshot: Option<&Path>,
 ) -> Result<ExitCode, CliExit> {
     let mut config = EvalConfig::from_file(config_path).map_err(|error| {
         if matches!(
@@ -176,19 +177,51 @@ pub(super) fn run_eval_cmd(
         config.data_dir = override_dir.to_owned();
     }
 
-    let report = run_eval(&config).map_err(|error| {
-        if matches!(
-            error,
-            EvalError::InvalidInput(_)
-                | EvalError::JsonLine { .. }
-                | EvalError::Keyword(KeywordError::InvalidInput(_))
-        ) {
-            CliExit::invalid(error.into())
-        } else {
-            CliExit::operational(error.into())
+    #[cfg(feature = "embeddings")]
+    {
+        if config
+            .modes
+            .iter()
+            .any(|mode| mode == "vector")
+        {
+            let default_snapshot = config
+                .data_dir
+                .join("vectors");
+            let snapshot = snapshot.unwrap_or(&default_snapshot);
+            let report = hrr::run_eval_with_vectors(&config, snapshot, &mut vector::encoder()?)
+                .map_err(|error| match error {
+                    hrr::VectorEvalError::Eval(error) => eval_run_error(error),
+                    error @ hrr::VectorEvalError::Query {
+                        source: hrr::EmbeddingError::InputTooLong { .. },
+                        ..
+                    } => CliExit::invalid(error.into()),
+                    error => CliExit::operational(error.into()),
+                })?;
+            output::write_vector_eval_report(&report, json)
+                .context("writing vector evaluation report")?;
+            return Ok(ExitCode::SUCCESS);
         }
-    })?;
+        if snapshot.is_some() {
+            return Err(CliExit::invalid(anyhow::anyhow!(
+                "--snapshot requires vector in the evaluation modes"
+            )));
+        }
+    }
 
+    let report = run_eval(&config).map_err(eval_run_error)?;
     output::write_eval_report(&report, json).context("writing evaluation report")?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn eval_run_error(error: EvalError) -> CliExit {
+    if matches!(
+        error,
+        EvalError::InvalidInput(_)
+            | EvalError::JsonLine { .. }
+            | EvalError::Keyword(KeywordError::InvalidInput(_))
+    ) {
+        CliExit::invalid(error.into())
+    } else {
+        CliExit::operational(error.into())
+    }
 }

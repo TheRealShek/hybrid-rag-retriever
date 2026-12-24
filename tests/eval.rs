@@ -209,6 +209,11 @@ fn validation_rejects_malformed_questions_and_unknown_fields() {
                 .to_owned(),
         ),
         (
+            "blank_source",
+            r#"{"id":"q1","split":"dev","category":"c","origin":"m","tenant":"t","sources":[" "],"question":"?","answerable":false,"evidence":[]}"#
+                .to_owned(),
+        ),
+        (
             "unknown_field",
             r#"{"id":"q1","split":"dev","category":"c","origin":"m","tenant":"t","question":"?","answerable":false,"evidence":[],"extra":1}"#
                 .to_owned(),

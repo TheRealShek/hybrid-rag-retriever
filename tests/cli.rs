@@ -61,7 +61,7 @@ fn all_failed_first_import_exits_three_and_emits_failure_report() {
 #[cfg(feature = "embeddings")]
 #[test]
 #[ignore = "requires the pinned BGE model and ONNX Runtime CPU library"]
-fn vector_cli_builds_searches_and_rejects_a_stale_snapshot() {
+fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     let fixture = temp_fixture("cli-vector");
     let data = fixture.join("data");
     let docs = fixture.join("docs");
@@ -191,6 +191,84 @@ fn vector_cli_builds_searches_and_rejects_a_stale_snapshot() {
         }
     }
 
+    let citation = &result["results"][0];
+    let question = serde_json::json!({
+        "id": "channel",
+        "split": "dev",
+        "category": "procedure",
+        "origin": "manual",
+        "tenant": "rust",
+        "sources": ["tokio"],
+        "question": "How do I send messages between tasks?",
+        "answerable": true,
+        "evidence": [{
+            "source": "tokio",
+            "path": "channels.md",
+            "revision": citation["revision"],
+            "start_byte": citation["start_byte"],
+            "end_byte": citation["end_byte"],
+            "grade": 3
+        }]
+    });
+    let questions = fixture.join("questions.jsonl");
+    let config = fixture.join("eval.toml");
+    fs::write(&questions, format!("{question}\n")).unwrap();
+    fs::write(&config, format!(
+        "questions_path = {:?}\nmodes = ['bm25', 'vector', 'hybrid']\ncandidate_limit = 1\nresult_limit = 1\n",
+        questions
+    )).unwrap();
+    let eval = [
+        "eval",
+        "--config",
+        config
+            .to_str()
+            .unwrap(),
+    ];
+    let report = checked(&eval);
+    assert_eq!(report["vector"]["device"], "cpu");
+    assert_eq!(report["modes"][0]["mode"], "bm25");
+    assert_eq!(report["modes"][1]["mode"], "vector");
+    for mode in [0, 1] {
+        let metrics = &report["modes"][mode];
+        assert_eq!(metrics["status"], "ok");
+        assert_eq!(metrics["mean_hit_at_k"], 1.0);
+        assert_eq!(metrics["mean_mrr"], 1.0);
+        assert_eq!(
+            metrics["per_question"][0]["candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            metrics["per_question"][0]["candidates"][0]["revision"],
+            citation["revision"]
+        );
+    }
+    assert_eq!(report["modes"][2]["status"], "unavailable");
+
+    let mut oversized = question.clone();
+    oversized["question"] = "channel "
+        .repeat(512)
+        .into();
+    fs::write(&questions, format!("{oversized}\n")).unwrap();
+    let invalid = run(&eval);
+    assert_eq!(
+        invalid
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(
+        invalid
+            .stdout
+            .is_empty()
+    );
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("embedding evaluation question channel")
+    );
+    fs::write(&questions, format!("{question}\n")).unwrap();
+
     fs::write(
         docs.join("new.txt"),
         "An added passage changes this corpus.",
@@ -211,6 +289,23 @@ fn vector_cli_builds_searches_and_rejects_a_stale_snapshot() {
     );
     assert!(
         String::from_utf8_lossy(&stale.stderr)
+            .contains("vector snapshot does not match this corpus")
+    );
+
+    let stale_eval = run(&eval);
+    assert_eq!(
+        stale_eval
+            .status
+            .code(),
+        Some(1)
+    );
+    assert!(
+        stale_eval
+            .stdout
+            .is_empty()
+    );
+    assert!(
+        String::from_utf8_lossy(&stale_eval.stderr)
             .contains("vector snapshot does not match this corpus")
     );
 

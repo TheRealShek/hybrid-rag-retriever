@@ -70,11 +70,17 @@ fn main() -> ExitCode {
                 json: cli.json,
             },
         ),
-        Command::Eval { config } => cli::run_eval_cmd(
+        Command::Eval {
+            config,
+            #[cfg(feature = "embeddings")]
+            snapshot,
+        } => cli::run_eval_cmd(
             &config,
             cli.data_dir
                 .as_deref(),
             cli.json,
+            #[cfg(feature = "embeddings")]
+            snapshot.as_deref(),
         ),
     };
 

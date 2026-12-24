@@ -8,6 +8,8 @@ pub use eval::{
     CategorySummary, EvalConfig, EvalError, EvalQuestion, EvalReport, EvidenceSpan, ModeReport,
     QuestionMetrics, RankedSpan, load_questions, run_eval, score_question,
 };
+#[cfg(feature = "embeddings")]
+pub use eval::{VectorEvalError, VectorEvalMetadata, VectorEvalReport, run_eval_with_vectors};
 pub use ingest::{
     BlockKind, Chunk, ChunkError, Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3,
     DEFAULT_TOKENIZER_PATH, DiscoveredSource, DiscoveryError, DocumentBlock, DocumentFailure,

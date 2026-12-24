@@ -97,7 +97,7 @@ Use one local data directory per indexing configuration. A small SQLite catalog 
 
 Store vectors as contiguous little-endian 384-element `f32` rows. SQLite maps each occurrence to its vector row and holds the tenant and source IDs. Load the rows and a compact list of eligible row references per tenant and source into memory. Fetch passage text only for selected results. Reject invalid offsets, wrong dimensions, missing references and non-finite values.
 
-The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. The library can also build a fresh snapshot from one SQLite read transaction, embedding stored chunk context and text in bounded CPU batches. The feature-gated CLI builds CPU snapshots with `hrr build-vectors` and searches them with `hrr search --mode vector`. The default snapshot path is `vectors/` under the data directory. Each build requires a fresh destination. The mapping database stores a fingerprint of the vector corpus and encoder, which search verifies in the same SQLite read transaction that loads the cited passages. The published generation and manifest design below remains Phase 5 work.
+The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. The library can also build a fresh snapshot from one SQLite read transaction, embedding stored chunk context and text in bounded CPU batches. The feature-gated CLI builds CPU snapshots with `hrr build-vectors` and searches them with `hrr search --mode vector`. The default snapshot path is `vectors/` under the data directory. Each build requires a fresh destination. The mapping database stores a fingerprint of the vector corpus and encoder, which search verifies in the same SQLite read transaction that loads the cited passages. Vector evaluation verifies the same snapshot fingerprint against the corpus read used for its evidence labels. The published generation and manifest design below remains Phase 5 work.
 
 ### Publishing an update
 
@@ -201,9 +201,11 @@ For nDCG@5, judge individual chunks against the marked spans. A chunk gets the h
 
 Use reciprocal rank zero when no eligible span is completed within the recorded candidate list. Average per question and report denominators. Keep unanswerable questions out of relevance averages and report return rates and score distributions for them.
 
-Store one question per JSONL record with ID, split, category, origin, tenant, optional sources, question, answerability and graded evidence ranges keyed by source, path and revision. Reject missing revisions, invalid ranges, repeated labels and answerable questions without eligible evidence. Keep evaluation data outside indexed roots. Verify a tiny hand-scored fixture before trusting the report.
+Store one question per JSONL record with ID, split, category, origin, tenant, optional sources, question, answerability and graded evidence ranges keyed by source, path and revision. Reject missing revisions, invalid ranges, repeated labels, blank source IDs and answerable questions without eligible evidence. Keep evaluation data outside indexed roots. Verify a tiny hand-scored fixture before trusting the report.
 
 For the first keyword-only milestone, mark unavailable modes explicitly and run BM25 without loading ONNX. Once all three methods exist, a comparison requires all three to succeed. Support repeatable runs through `hrr eval --config`. Record the corpus and question set revisions, model, configuration, hardware and per-question results. Vary chunk size, overlap, context, candidate depth and fusion settings independently. Inspect individual regressions alongside aggregate scores.
+
+With the `embeddings` feature enabled, an evaluation that requests `vector` opens a prebuilt CPU snapshot, defaulting to `vectors/` under the data directory. It rejects a stale snapshot and limits vector runs to 50 candidates per question. The comparison shares one SQLite read for evidence, ideal grades, and both index fingerprints. JSON reports the model, device, and vector snapshot fingerprint alongside the existing query-set and corpus metadata. Vector retrieval latency includes query embedding and ranking.
 
 Verify tenant isolation with competing high-ranking passages from another tenant. Search during updates and interrupt ingestion before publication. Check that every result belongs to one complete version and that recovery preserves the last successful version. Test unchanged runs, edits and deletions against the ingestion table above.
 
@@ -240,7 +242,7 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 - [x] Persist supplied vectors and run scoped exact search in the library.
 - [x] Build a fresh vector snapshot from ingested chunks in bounded CPU batches.
 - [x] Connect vector retrieval to CLI search with explicit snapshot builds and stale-snapshot rejection.
-- [ ] Compare vector retrieval with BM25 on the same development questions.
+- [x] Compare vector retrieval with BM25 on the same development questions.
 - [ ] **Done** when embeddings match reference vectors within tolerance, neighbors match a full sort and benchmarks identify the hardware actually used.
 
 ### Phase 4. Hybrid retrieval

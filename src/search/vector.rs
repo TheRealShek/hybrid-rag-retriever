@@ -236,6 +236,16 @@ impl VectorIndex {
         tenant: &str,
         sources: &[&str],
     ) -> Result<Vec<VectorHit<'_>>, VectorError> {
+        self.search_with_limit(query, tenant, sources, DEFAULT_CANDIDATE_LIMIT)
+    }
+
+    pub(crate) fn search_with_limit(
+        &self,
+        query: &[f32; EMBEDDING_DIMENSIONS],
+        tenant: &str,
+        sources: &[&str],
+        limit: usize,
+    ) -> Result<Vec<VectorHit<'_>>, VectorError> {
         if tenant
             .trim()
             .is_empty()
@@ -258,7 +268,7 @@ impl VectorIndex {
             return Ok(Vec::new());
         };
 
-        let mut best = BinaryHeap::with_capacity(DEFAULT_CANDIDATE_LIMIT);
+        let mut best = BinaryHeap::with_capacity(limit);
         for (source, references) in tenant_sources {
             if !sources.is_empty() && !sources.contains(&source.as_str()) {
                 continue;
@@ -274,7 +284,7 @@ impl VectorIndex {
                     score: (similarity as f32).clamp(-1.0, 1.0),
                     occurrence: &reference.occurrence,
                 });
-                if best.len() < DEFAULT_CANDIDATE_LIMIT {
+                if best.len() < limit {
                     best.push(candidate);
                 } else if let Some(mut worst) = best.peek_mut()
                     && candidate < *worst
