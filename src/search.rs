@@ -1,6 +1,15 @@
+mod fusion;
+#[cfg(feature = "embeddings")]
+mod hybrid;
 mod keyword;
 mod vector;
 
+pub use fusion::{FusedHit, InvalidRrfWeights, WeightedRrf};
+#[cfg(feature = "embeddings")]
+pub use hybrid::{
+    DEFAULT_CONTEXT_BUDGET, HybridError, HybridPassage, HybridSearch, MAX_CONTEXT_BUDGET,
+    PackedContext, PackedPassage, PackingError, search_hybrid,
+};
 pub use keyword::{
     Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, KEYWORD_INDEX_DIR, KeywordDocument,
     KeywordError, KeywordHit, KeywordIndex, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, tokenize_simple,

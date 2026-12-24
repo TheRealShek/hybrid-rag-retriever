@@ -114,7 +114,7 @@ On restart, use only the committed active ID. Ignore abandoned staging directori
 
 1. Select one published corpus version and establish the tenant scope.
 2. Run BM25 through Tantivy and exact vector search independently. Each path restricts candidates to the tenant before choosing its top results. Otherwise, another tenant’s matches can crowd out every eligible result.
-3. Combine the ranked lists using reciprocal rank fusion (RRF). Each list contributes `1 / (k + rank)` for a matching chunk, starting at rank 1. A missing chunk contributes zero.
+3. Combine the ranked lists using reciprocal rank fusion (RRF). Each list contributes `weight / (k + rank)` for a matching chunk, starting at rank 1. A missing chunk contributes zero.
 4. Deduplicate results and fit the selected passages into the caller’s token budget. Preserve source attribution.
 5. With `--explain`, show each result’s source, rank in each list, fusion score and token count. Report time spent embedding the query, searching each index and combining results.
 
@@ -124,8 +124,8 @@ Implement a small reference BM25 scorer to learn how term frequency, document fr
 
 - For BM25, use Tantivy’s simple tokenizer with lowercase filtering for both text and queries. Preserve numbers, skip stemming and stop-word removal, and test how identifiers such as `Arc<T>` split. Match any distinct query term as literal text. Avoid interpreting user input as query syntax. Apply tenant and source restrictions as required [zero-score filters](https://docs.rs/tantivy/latest/tantivy/query/struct.ConstScoreQuery.html). Compare the reference scorer with [Tantivy’s BM25 implementation](https://docs.rs/tantivy/latest/src/tantivy/query/bm25.rs.html) on a small hand-calculated corpus, allowing for field length quantization.
 - For exact search, compute a dot product over L2-normalized vectors, equivalent to cosine similarity. Scan only eligible occurrences, retaining the best 50 in a bounded heap. Shared vectors keep separate occurrence IDs.
-- Take 50 candidates per method. Use equal weights and start with [RRF k = 60](https://learn.microsoft.com/en-us/azure/search/hybrid-search-ranking). Merge by occurrence ID. Order each list by descending score, then ascending source ID, relative path and byte range, including ties at the cutoff. Compare depths 10, 50 and 100 on development questions.
-- Save the ranked lists before deduplication for evaluation. For delivery, keep the highest-ranked occurrence of identical original text and attach other eligible citations. Do not merge passages merely because they overlap.
+- Take 50 candidates per method. Default both weights to 1 and start with [RRF k = 60](https://learn.microsoft.com/en-us/azure/search/hybrid-search-ranking). Accept finite nonnegative weights with at least one positive value via `--bm25-weight` and `--vector-weight` in hybrid mode. A zero-weight list contributes no candidates. Merge by occurrence ID. Order each list by descending score, then ascending source ID, relative path and byte range, including ties at the cutoff. Compare depths 10, 50 and 100 on development questions.
+- Save the ranked lists before deduplication for evaluation. For delivery, keep the highest-ranked occurrence of identical original text and attach other eligible citations from the fused candidate list. Do not merge passages merely because they overlap.
 - Walk the deduplicated list until the result limit or candidate list is exhausted. Skip whole passages that do not fit and try later ones. Count the joined original passages separated by two newlines with the pinned tokenizer, without model special tokens. Return that text and its count. Citations and transport metadata are separate. This budget estimates context size for BGE. A downstream generator must check its own tokenizer. Return an empty list when nothing fits.
 
 ## Local inference
@@ -164,7 +164,7 @@ Use the CLI for writes. Serve only on loopback in the trusted local environment.
 | `GET /health` | Return 200 while the process is alive. |
 | `GET /ready` | Return 200 when the active generation and configured search backends are usable, otherwise 503. |
 
-Accept `bm25`, `vector` or `hybrid` (default). Default to five results and 1,024 tokens. Require a limit from 1 to 50 and a budget from 1 to 8,192. Reject blank queries, empty tenant IDs, explicit empty source lists and bodies over 64 KiB. Omitted sources mean all sources within the tenant. Repeat `--source` on the CLI to select several. Unknown scopes produce no matches. Never widen a failed filter.
+Accept `bm25`, `vector` or `hybrid` (default). Default to five results and 1,024 tokens. Require a limit from 1 to 50 and a budget from 1 to 8,192. Reject blank queries, empty tenant IDs, explicit empty source lists and bodies over 64 KiB. Omitted sources mean all sources within the tenant. Repeat `--source` on the CLI to select several. The current CLI defaults to BM25 and exposes `--budget` in hybrid mode. Unknown scopes produce no matches. Never widen a failed filter.
 
 Return the generation ID, mode, ordered results, joined context and token count. Each result includes original text, score, occurrence ID and citations with source, relative path, revision, heading path and byte range. Add per-method scores, ranks and stage timings on request. A successful search with no matches returns 200. Return a stable error code, safe message and request ID on failure. Use 400 for invalid fields, 413 for oversized bodies, 415 for unsupported content type, 429 for saturation, 503 for unavailable backends and 500 for unexpected failures. Never silently downgrade hybrid search to one method.
 
@@ -247,7 +247,8 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 
 ### Phase 4. Hybrid retrieval
 
-- [ ] Fuse rankings, break ties deterministically, deduplicate, enforce the token budget and explain results.
+- [x] Fuse rankings with configurable weights, break ties deterministically, and explain each result’s contributing ranks.
+- [x] Deduplicate distinct occurrences of identical text among eligible candidates, enforce the hybrid token budget and explain token counts.
 - [ ] Compare chunk sizes, overlap, context, candidate depth and fusion settings. Optionally test semantic splitting and rejection thresholds.
 - [ ] **Done** when the frozen configuration passes budget and citation checks and the held-out report compares all three methods before and after packing.
 

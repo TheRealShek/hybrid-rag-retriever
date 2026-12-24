@@ -44,10 +44,12 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Candidate** is a chunk a retrieval method selects for possible inclusion in the final results.
 
-**Token budget** is the maximum number of tokens the caller allows for retrieved material.
+**Token budget** is the maximum number of tokens the caller allows for joined passage text. Hybrid search counts the text with the pinned tokenizer and skips whole passages that would exceed the budget.
 
 **Relevant evidence** is source material that helps answer a particular question. A question may require evidence from several passages.
 
 **Evidence span** is a passage marked in a specific document revision for evaluating a question. Its location stays fixed when chunk boundaries change.
 
 **Unanswerable question** is a question whose answer is absent from the searchable material in the selected workspace.
+
+**Weighted reciprocal rank fusion (RRF)** combines rankings by adding `weight / (60 + rank)` for each list that contributes a chunk. Both weights default to 1.

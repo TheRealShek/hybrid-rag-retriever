@@ -43,6 +43,9 @@ pub(crate) enum Command {
         #[cfg(feature = "embeddings")]
         #[arg(long)]
         snapshot: Option<PathBuf>,
+        #[cfg(feature = "embeddings")]
+        #[command(flatten)]
+        hybrid: HybridOptions,
         #[arg(long, default_value_t = 5, value_parser = parse_limit)]
         limit: usize,
         #[arg(long)]
@@ -64,6 +67,36 @@ pub(crate) enum SearchMode {
     Bm25,
     #[cfg(feature = "embeddings")]
     Vector,
+    #[cfg(feature = "embeddings")]
+    Hybrid,
+}
+
+#[cfg(feature = "embeddings")]
+#[derive(clap::Args)]
+pub(crate) struct HybridOptions {
+    /// Maximum tokens of joined text in hybrid mode (default 1024).
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=hrr::MAX_CONTEXT_BUDGET as i64))]
+    pub(crate) budget: Option<u16>,
+    /// BM25 weight for hybrid ranking (default 1).
+    #[arg(long)]
+    pub(crate) bm25_weight: Option<f32>,
+    /// Vector weight for hybrid ranking (default 1).
+    #[arg(long)]
+    pub(crate) vector_weight: Option<f32>,
+}
+
+#[cfg(feature = "embeddings")]
+impl HybridOptions {
+    pub(crate) fn is_set(&self) -> bool {
+        self.budget
+            .is_some()
+            || self
+                .bm25_weight
+                .is_some()
+            || self
+                .vector_weight
+                .is_some()
+    }
 }
 
 fn parse_limit(raw: &str) -> Result<usize, String> {

@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags, params};
 use super::CORPUS_FILE;
 
 /// The source, revision and byte range that identify one chunk in the corpus.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ChunkLocation<Text = String> {
     pub tenant_id: Text,
     pub source_id: Text,

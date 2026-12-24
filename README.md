@@ -2,7 +2,7 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search and evaluation from the CLI. Hybrid search is planned.
+Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search, weighted hybrid ranking, and BM25/vector evaluation from the CLI.
 
 ## Try it
 
@@ -62,6 +62,16 @@ Inspect the chunk-to-row mapping from a default build:
 ```sh
 sqlite3 -readonly -header -column .hrr/vectors/vector-map.sqlite3 'SELECT tenant_id, source_id, relative_path, start_byte, end_byte, vector_row FROM occurrences ORDER BY vector_row LIMIT 5;'
 ```
+
+## Try weighted hybrid ranking
+
+With a current keyword index and vector snapshot, run:
+
+```sh
+cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --bm25-weight 0.5 --vector-weight 2 --budget 1024 --explain
+```
+
+Each rank contributes `weight / (60 + rank)`, with ranks starting at 1. Both weights default to `1`, which gives ordinary reciprocal rank fusion. Use finite nonnegative weights with at least one positive weight. A zero weight excludes that ranked list from fusion, though hybrid search still checks both indexes. `--explain` shows the weights, contributing ranks, passage token counts, and timings. Hybrid search shows identical text once and retains every citation for it from the eligible candidates. `--budget` defaults to 1,024 tokens and accepts 1 through 8,192. It skips whole passages that do not fit and tries later ones. `--limit` caps the number of distinct passages returned. Use `--json` for the joined `context`, its total `token_count`, and each passage’s `citations`. Hybrid evaluation is planned.
 
 ## Compare BM25 and vector retrieval
 

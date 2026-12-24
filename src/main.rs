@@ -31,15 +31,17 @@ fn main() -> ExitCode {
             mode: SearchMode::Bm25,
             #[cfg(feature = "embeddings")]
             snapshot,
+            #[cfg(feature = "embeddings")]
+            hybrid,
             limit,
             explain,
         } => {
             #[cfg(feature = "embeddings")]
-            if snapshot.is_some() {
+            if snapshot.is_some() || hybrid.is_set() {
                 Cli::command()
                     .error(
                         clap::error::ErrorKind::ArgumentConflict,
-                        "--snapshot requires --mode vector",
+                        "BM25 mode does not accept --snapshot, --budget, or hybrid weights",
                     )
                     .exit();
             }
@@ -56,14 +58,47 @@ fn main() -> ExitCode {
             sources,
             mode: SearchMode::Vector,
             snapshot,
+            hybrid,
             limit,
             explain,
-        } => cli::vector::search(
+        } => {
+            if hybrid.is_set() {
+                Cli::command()
+                    .error(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        "--budget, --bm25-weight, and --vector-weight require --mode hybrid",
+                    )
+                    .exit();
+            }
+            cli::vector::search(
+                data_dir,
+                snapshot,
+                &query,
+                &tenant,
+                &sources,
+                limit,
+                cli::vector::SearchOutput {
+                    explain,
+                    json: cli.json,
+                },
+            )
+        }
+        #[cfg(feature = "embeddings")]
+        Command::Search {
+            query,
+            tenant,
+            sources,
+            mode: SearchMode::Hybrid,
+            snapshot,
+            hybrid,
+            limit,
+            explain,
+        } => cli::hybrid::search(
             data_dir,
             snapshot,
             &query,
-            &tenant,
-            &sources,
+            (&tenant, &sources),
+            hybrid,
             limit,
             cli::vector::SearchOutput {
                 explain,

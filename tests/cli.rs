@@ -114,6 +114,23 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         "tokio",
     ];
     checked(&ingest);
+    let copies = fixture.join("copies");
+    fs::create_dir(&copies).unwrap();
+    fs::write(
+        copies.join("copy.md"),
+        format!("# Tokio channels\n\n{passage}\n"),
+    )
+    .unwrap();
+    checked(&[
+        "ingest",
+        copies
+            .to_str()
+            .unwrap(),
+        "--tenant",
+        "rust",
+        "--source",
+        "copies",
+    ]);
     let build = checked(&["build-vectors"]);
     assert_eq!(
         build["snapshot"]
@@ -161,6 +178,8 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
                     "Tokio",
                     "--tenant",
                     tenant,
+                    "--source",
+                    "tokio",
                     "--mode",
                     mode,
                     "--explain",
@@ -190,6 +209,104 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
             }
         }
     }
+
+    let hybrid = [
+        "search",
+        "How do I send messages between tasks?",
+        "--tenant",
+        "rust",
+        "--source",
+        "tokio",
+        "--mode",
+        "hybrid",
+        "--explain",
+    ];
+    let default_hybrid = checked(&hybrid);
+    let first = &default_hybrid["results"][0];
+    assert_eq!(first["path"], "channels.md");
+    assert_eq!(first["text"], passage);
+    assert_eq!(first["bm25_rank"], 1);
+    assert_eq!(first["vector_rank"], 1);
+    assert_eq!(
+        first["score"]
+            .as_f64()
+            .unwrap(),
+        2.0 / 61.0
+    );
+    assert_eq!(default_hybrid["bm25_weight"], 1.0);
+    assert_eq!(default_hybrid["vector_weight"], 1.0);
+
+    assert_eq!(
+        first["citations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut combined = hybrid.to_vec();
+    combined.extend(["--source", "copies", "--limit", "1", "--budget", "10"]);
+    let packed = checked(&combined);
+    assert_eq!(packed["context"], passage);
+    assert_eq!(packed["token_count"], first["token_count"]);
+    assert_eq!(
+        packed["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut citation_paths: Vec<_> = packed["results"][0]["citations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|citation| {
+            citation["path"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    citation_paths.sort_unstable();
+    assert_eq!(citation_paths, ["channels.md", "copy.md"]);
+
+    let mut too_small = hybrid.to_vec();
+    too_small.extend(["--budget", "1"]);
+    let packed = checked(&too_small);
+    assert_eq!(packed["context"], "");
+    assert_eq!(packed["token_count"], 0);
+    assert_eq!(packed["results"], serde_json::json!([]));
+    too_small.pop();
+    too_small.push("0");
+    assert_eq!(
+        run(&too_small)
+            .status
+            .code(),
+        Some(2)
+    );
+
+    let mut weighted = hybrid.to_vec();
+    weighted.extend(["--bm25-weight", "2", "--vector-weight", "0.5"]);
+    let weighted = checked(&weighted);
+    assert_eq!(
+        weighted["results"][0]["score"]
+            .as_f64()
+            .unwrap(),
+        2.0 / 61.0 + 0.5 / 61.0
+    );
+
+    for (position, value) in [(3, "other-tenant"), (5, "other-source")] {
+        let mut wrong_scope = hybrid;
+        wrong_scope[position] = value;
+        assert_eq!(checked(&wrong_scope)["results"], serde_json::json!([]));
+    }
+
+    let mut invalid_weights = hybrid.to_vec();
+    invalid_weights.extend(["--bm25-weight", "0", "--vector-weight", "0"]);
+    assert_eq!(
+        run(&invalid_weights)
+            .status
+            .code(),
+        Some(2)
+    );
 
     let citation = &result["results"][0];
     let question = serde_json::json!({
@@ -289,6 +406,23 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     );
     assert!(
         String::from_utf8_lossy(&stale.stderr)
+            .contains("vector snapshot does not match this corpus")
+    );
+
+    let stale_hybrid = run(&hybrid);
+    assert_eq!(
+        stale_hybrid
+            .status
+            .code(),
+        Some(1)
+    );
+    assert!(
+        stale_hybrid
+            .stdout
+            .is_empty()
+    );
+    assert!(
+        String::from_utf8_lossy(&stale_hybrid.stderr)
             .contains("vector snapshot does not match this corpus")
     );
 

@@ -1,4 +1,6 @@
 pub(super) mod args;
+#[cfg(feature = "embeddings")]
+pub(super) mod hybrid;
 mod output;
 #[cfg(feature = "embeddings")]
 pub(super) mod vector;

@@ -61,25 +61,11 @@ pub(crate) fn search(
     format: SearchOutput,
 ) -> Result<ExitCode, CliExit> {
     validate_query(query)?;
-    let snapshot = snapshot.unwrap_or_else(|| data_dir.join("vectors"));
-    let index = VectorIndex::open(&snapshot).with_context(|| {
-        format!(
-            "opening vector snapshot at {}; use hrr build-vectors to create one",
-            snapshot.display()
-        )
-    })?;
+    let index = open_snapshot(data_dir, snapshot)?;
     let mut encoder = encoder()?;
 
     let embedding_start = Instant::now();
-    let query = encoder
-        .embed_query(query)
-        .map_err(|error| {
-            if matches!(error, EmbeddingError::InputTooLong { .. }) {
-                CliExit::invalid(error.into())
-            } else {
-                CliExit::operational(error.into())
-            }
-        })?;
+    let query = embed_query(&mut encoder, query)?;
     let embedding_ms = embedding_start
         .elapsed()
         .as_secs_f64()
@@ -111,6 +97,34 @@ pub(crate) fn search(
     write_results(&hits, passages, timings, format.json)
         .context("writing vector search results")?;
     Ok(ExitCode::SUCCESS)
+}
+
+pub(super) fn open_snapshot(
+    data_dir: &Path,
+    snapshot: Option<PathBuf>,
+) -> Result<VectorIndex, CliExit> {
+    let snapshot = snapshot.unwrap_or_else(|| data_dir.join("vectors"));
+    Ok(VectorIndex::open(&snapshot).with_context(|| {
+        format!(
+            "opening vector snapshot at {}; use hrr build-vectors to create one",
+            snapshot.display()
+        )
+    })?)
+}
+
+pub(super) fn embed_query(
+    encoder: &mut BgePassageEncoder,
+    query: &str,
+) -> Result<[f32; 384], CliExit> {
+    encoder
+        .embed_query(query)
+        .map_err(|error| {
+            if matches!(error, EmbeddingError::InputTooLong { .. }) {
+                CliExit::invalid(error.into())
+            } else {
+                CliExit::operational(error.into())
+            }
+        })
 }
 
 struct SearchTimings {

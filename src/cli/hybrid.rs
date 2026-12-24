@@ -1,0 +1,215 @@
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use hrr::{
+    ChunkLocation, DEFAULT_CANDIDATE_LIMIT, DEFAULT_CONTEXT_BUDGET, HybridError, HybridSearch,
+    KeywordError, PackedContext, WeightedRrf, search_hybrid,
+};
+
+use super::args::HybridOptions;
+use super::vector::{SearchOutput, embed_query, encoder, open_snapshot};
+use super::{CliExit, validate_query};
+
+pub(crate) fn search(
+    data_dir: &Path,
+    snapshot: Option<PathBuf>,
+    query: &str,
+    scope: (&str, &[String]),
+    options: HybridOptions,
+    limit: usize,
+    format: SearchOutput,
+) -> Result<ExitCode, CliExit> {
+    validate_query(query)?;
+    let bm25_weight = options
+        .bm25_weight
+        .unwrap_or(1.0);
+    let vector_weight = options
+        .vector_weight
+        .unwrap_or(1.0);
+    let fusion = WeightedRrf::new(bm25_weight, vector_weight)
+        .map_err(|error| CliExit::invalid(error.into()))?;
+    let index = open_snapshot(data_dir, snapshot)?;
+    let mut encoder = encoder()?;
+
+    let started = Instant::now();
+    let query_vector = embed_query(&mut encoder, query)?;
+    let embedding_time = started.elapsed();
+    let (tenant, sources) = scope;
+    let sources: Vec<_> = sources
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let budget = options
+        .budget
+        .map_or(DEFAULT_CONTEXT_BUDGET, usize::from);
+    let results = search_hybrid(
+        data_dir,
+        &index,
+        query,
+        &query_vector,
+        (tenant, &sources),
+        fusion,
+        2 * DEFAULT_CANDIDATE_LIMIT,
+    )
+    .map_err(|error| match error {
+        HybridError::Keyword(KeywordError::InvalidInput(_)) => CliExit::invalid(error.into()),
+        error => CliExit::operational(error.into()),
+    })?;
+
+    let packed = results
+        .pack(limit, budget)
+        .context("packing hybrid passages")?;
+    write_results(
+        &results,
+        &packed,
+        budget,
+        format,
+        embedding_time,
+        (bm25_weight, vector_weight),
+    )
+    .context("writing hybrid search results")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn write_results(
+    results: &HybridSearch,
+    packed: &PackedContext<'_>,
+    budget: usize,
+    format: SearchOutput,
+    embedding_time: Duration,
+    weights: (f32, f32),
+) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
+    if format.json {
+        let items: Vec<_> = packed
+            .passages
+            .iter()
+            .map(|item| {
+                let passage = item.passage;
+                let hit = &passage.hit;
+                let location = &hit.location;
+                serde_json::json!({
+                    "source": location.source_id,
+                    "path": location.relative_path,
+                    "revision": blake3::Hash::from_bytes(location.revision).to_hex().to_string(),
+                    "start_byte": location.start_byte,
+                    "end_byte": location.end_byte,
+                    "score": hit.score,
+                    "bm25_rank": hit.bm25_rank,
+                    "vector_rank": hit.vector_rank,
+                    "text": passage.text,
+                    "token_count": item.token_count,
+                    "citations": item.citations.iter().map(|citation| citation_json(citation)).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let payload = if format.explain {
+            serde_json::json!({
+                "results": items,
+                "context": packed.context,
+                "token_count": packed.token_count,
+                "budget": budget,
+                "bm25_weight": weights.0,
+                "vector_weight": weights.1,
+                "embedding_ms": ms(embedding_time),
+                "keyword_ms": ms(results.keyword_time),
+                "vector_ms": ms(results.vector_time),
+                "fusion_ms": ms(results.fusion_time),
+            })
+        } else {
+            serde_json::json!({"results": items, "context": packed.context, "token_count": packed.token_count})
+        };
+        serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
+        writeln!(output)?;
+        return output.flush();
+    }
+
+    if packed
+        .passages
+        .is_empty()
+    {
+        let message = if results
+            .passages
+            .is_empty()
+        {
+            "No matches."
+        } else {
+            "No passages fit the token budget."
+        };
+        writeln!(output, "{message}\n")?;
+    }
+    let rank_text =
+        |rank: Option<usize>| rank.map_or_else(|| "n/a".to_owned(), |rank| rank.to_string());
+    for (rank, item) in packed
+        .passages
+        .iter()
+        .enumerate()
+    {
+        let passage = item.passage;
+        let hit = &passage.hit;
+        let location = &hit.location;
+        writeln!(
+            output,
+            "[{}] {} / {} [{}..{}] (score {:.4})",
+            rank + 1,
+            location.source_id,
+            location.relative_path,
+            location.start_byte,
+            location.end_byte,
+            hit.score,
+        )?;
+        for citation in item
+            .citations
+            .iter()
+            .skip(1)
+        {
+            writeln!(
+                output,
+                "    Also in {} / {} [{}..{}]",
+                citation.source_id, citation.relative_path, citation.start_byte, citation.end_byte,
+            )?;
+        }
+        if format.explain {
+            writeln!(
+                output,
+                "    BM25 rank: {}\n    Vector rank: {}\n    Passage tokens: {}\n",
+                rank_text(hit.bm25_rank),
+                rank_text(hit.vector_rank),
+                item.token_count
+            )?;
+        }
+        writeln!(output, "{}\n", passage.text)?;
+    }
+
+    writeln!(output, "Context tokens: {} / {budget}", packed.token_count)?;
+    if format.explain {
+        writeln!(
+            output,
+            "Weights\n  bm25: {}\n  vector: {}\n",
+            weights.0, weights.1
+        )?;
+        writeln!(
+            output,
+            "Timings\n  embedding_ms: {:.2}\n  keyword_ms: {:.2}\n  vector_ms: {:.2}\n  fusion_ms: {:.2}",
+            ms(embedding_time),
+            ms(results.keyword_time),
+            ms(results.vector_time),
+            ms(results.fusion_time)
+        )?;
+    }
+    output.flush()
+}
+
+fn citation_json(location: &ChunkLocation) -> serde_json::Value {
+    serde_json::json!({
+        "source": location.source_id,
+        "path": location.relative_path,
+        "revision": blake3::Hash::from_bytes(location.revision).to_hex().to_string(),
+        "start_byte": location.start_byte,
+        "end_byte": location.end_byte,
+    })
+}

@@ -17,10 +17,14 @@ pub use ingest::{
     discover_source, ingest, ingest_with_chunker, parse_document,
 };
 #[cfg(feature = "embeddings")]
-pub use search::{BgePassageEncoder, EmbeddingError, VectorBuildError, VectorCorpusError};
 pub use search::{
-    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_CANDIDATE_LIMIT,
-    KEYWORD_INDEX_DIR, KeywordDocument, KeywordError, KeywordHit, KeywordIndex, ReferenceBm25,
-    SIMPLE_LOWER_TOKENIZER, VectorDocument, VectorError, VectorHit, VectorIndex, VectorOccurrence,
-    tokenize_simple,
+    BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, EmbeddingError, HybridError, HybridPassage,
+    HybridSearch, MAX_CONTEXT_BUDGET, PackedContext, PackedPassage, PackingError, VectorBuildError,
+    VectorCorpusError, search_hybrid,
+};
+pub use search::{
+    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_CANDIDATE_LIMIT, FusedHit,
+    InvalidRrfWeights, KEYWORD_INDEX_DIR, KeywordDocument, KeywordError, KeywordHit, KeywordIndex,
+    ReferenceBm25, SIMPLE_LOWER_TOKENIZER, VectorDocument, VectorError, VectorHit, VectorIndex,
+    VectorOccurrence, WeightedRrf, tokenize_simple,
 };

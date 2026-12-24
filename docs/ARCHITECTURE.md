@@ -6,7 +6,7 @@ See the [specification](SPEC.md) for the full implementation plan.
 
 - [CLI startup](../src/main.rs) parses [arguments](../src/cli/args.rs), dispatches to [command handlers](../src/cli.rs) and returns the exit status. The handlers use the library and format [text or JSON output](../src/cli/output.rs).
 - [Ingestion](../src/ingest.rs) owns [discovery](../src/ingest/discovery.rs), [parsing](../src/ingest/parsing.rs) and [chunking](../src/ingest/chunking.rs). It passes chunks to the [corpus](../src/corpus.rs), which owns the SQLite schema and original text. [Corpus reads](../src/corpus/read.rs) expose one chunk identity for looking up text by tenant, source, document revision and byte range.
-- [Search](../src/search.rs) groups [keyword retrieval](../src/search/keyword.rs) with its [reference BM25 scorer](../src/search/keyword/bm25.rs), and [vector retrieval](../src/search/vector.rs) with its optional [BGE encoder](../src/search/vector/embedding.rs). Both methods share result ordering and can use the same corpus lookup. The CLI defaults to keyword search and offers CPU vector search with the `embeddings` feature.
+- [Search](../src/search.rs) groups [keyword retrieval](../src/search/keyword.rs) with its [reference BM25 scorer](../src/search/keyword/bm25.rs), and [vector retrieval](../src/search/vector.rs) with its optional [BGE encoder](../src/search/vector/embedding.rs). Both methods share result ordering and can use the same corpus lookup. The CLI defaults to keyword search and offers CPU vector search and weighted hybrid ranking with the `embeddings` feature.
 
 ## Phase 1 SQLite import
 
@@ -104,17 +104,18 @@ flowchart LR
     Metrics --> Report["One report per mode"]
 ```
 
-## Planned hybrid search
+## Weighted hybrid ranking
 
-The planned hybrid path (Phases 3 and 4) adds dense BGE vectors alongside the implemented BM25 path and applies the same tenant and optional source scope to both rankings before either method takes its top results. Immutable multi-generation publication lands in Phase 5.
+Both searches apply the same tenant and source scope. Weighted reciprocal rank fusion merges candidates by chunk identity, with independent BM25 and vector weights defaulting to 1. Before returning passages, hybrid search verifies both indexes against a single corpus read. Hybrid search groups exact text matches from the fused candidates and keeps their citations. It packs whole passages into the budget by tokenizing the joined original text without model special tokens and skipping passages that do not fit. Immutable generation publication is planned.
 
 ```mermaid
 flowchart TD
     Query["Pin one corpus version and scope the query"]
     Query --> Keyword["BM25 over eligible chunks"]
     Query --> Vector["Embed the query and score eligible vectors"]
-    Keyword -->|Top 50| Fuse["Fuse ranks by occurrence ID using RRF"]
+    Keyword -->|Top 50| Fuse["Fuse ranks by occurrence ID using weighted RRF"]
     Vector -->|Top 50| Fuse
-    Fuse --> Pack["Merge identical passages and pack within budget"]
-    Pack --> Result["Ranked passages, citations and token count"]
+    Fuse --> Resolve["Verify snapshots and load passage text"]
+    Resolve --> Group["Group identical text and retain citations"]
+    Group --> Pack["Pack whole passages into the token budget"]
 ```
