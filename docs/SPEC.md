@@ -97,7 +97,7 @@ Use one local data directory per indexing configuration. A small SQLite catalog 
 
 Store vectors as contiguous little-endian 384-element `f32` rows. SQLite maps each occurrence to its vector row and holds the tenant and source IDs. Load the rows and a compact list of eligible row references per tenant and source into memory. Fetch passage text only for selected results. Reject invalid offsets, wrong dimensions, missing references and non-finite values.
 
-The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. Building this snapshot from the ingested corpus and connecting it to CLI search and evaluation are separate integration steps. The published generation and manifest design below remains Phase 5 work.
+The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. The library can also build a fresh snapshot from one SQLite read transaction, embedding stored chunk context and text in bounded CPU batches. The feature-gated CLI builds CPU snapshots with `hrr build-vectors` and searches them with `hrr search --mode vector`. The default snapshot path is `vectors/` under the data directory. Each build requires a fresh destination. The mapping database stores a fingerprint of the vector corpus and encoder, which search verifies in the same SQLite read transaction that loads the cited passages. The published generation and manifest design below remains Phase 5 work.
 
 ### Publishing an update
 
@@ -238,7 +238,9 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 - [x] Verify padded passage batches and instructed queries against PyTorch on CPU.
 - [ ] Add optional CUDA inference and test device fallback.
 - [x] Persist supplied vectors and run scoped exact search in the library.
-- [ ] Build the vector snapshot from ingested chunks, connect it to search and compare vector search with BM25 on the same development questions.
+- [x] Build a fresh vector snapshot from ingested chunks in bounded CPU batches.
+- [x] Connect vector retrieval to CLI search with explicit snapshot builds and stale-snapshot rejection.
+- [ ] Compare vector retrieval with BM25 on the same development questions.
 - [ ] **Done** when embeddings match reference vectors within tolerance, neighbors match a full sort and benchmarks identify the hardware actually used.
 
 ### Phase 4. Hybrid retrieval

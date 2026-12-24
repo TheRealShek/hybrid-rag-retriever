@@ -65,7 +65,14 @@ pub fn load_chunk_texts<'a>(
         return Ok(Vec::new());
     }
 
-    let connection = open_for_read(data_dir)?;
+    load_chunk_texts_from(&open_for_read(data_dir)?, locations)
+}
+
+pub(crate) fn load_chunk_texts_from<'a>(
+    connection: &Connection,
+    locations: impl IntoIterator<Item = ChunkLocation<&'a str>>,
+) -> Result<Vec<String>, CorpusReadError> {
+    let locations = locations.into_iter();
     let mut statement = connection.prepare_cached(
         "SELECT original FROM documents
          WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4",
@@ -216,6 +223,15 @@ fn read_chunk<'a>(
 /// keyword input hashes currently stored in SQLite so stale keyword indexes are detected
 /// even on unchanged retries after an interrupted rebuild.
 pub(crate) fn corpus_fingerprint(connection: &Connection) -> Result<String, rusqlite::Error> {
+    fingerprint(connection, false)
+}
+
+#[cfg(feature = "embeddings")]
+pub(crate) fn vector_fingerprint(connection: &Connection) -> Result<String, rusqlite::Error> {
+    fingerprint(connection, true)
+}
+
+fn fingerprint(connection: &Connection, vector: bool) -> Result<String, rusqlite::Error> {
     let mut hasher = blake3::Hasher::new();
     let mut doc_stmt = connection.prepare(
         "SELECT tenant_id, source_id, relative_path, revision
@@ -235,11 +251,14 @@ pub(crate) fn corpus_fingerprint(connection: &Connection) -> Result<String, rusq
     }
 
     hasher.update(b"|chunks|");
-    let mut chunk_stmt = connection.prepare(
+    let mut chunk_stmt = connection.prepare(if vector {
+        "SELECT tenant_id, source_id, relative_path, revision, chunk_index, vector_input_hash,
+                start_byte, end_byte
+         FROM chunks ORDER BY tenant_id, source_id, relative_path, chunk_index"
+    } else {
         "SELECT tenant_id, source_id, relative_path, revision, chunk_index, keyword_input_hash
-         FROM chunks
-         ORDER BY tenant_id, source_id, relative_path, chunk_index",
-    )?;
+         FROM chunks ORDER BY tenant_id, source_id, relative_path, chunk_index"
+    })?;
     let mut chunk_rows = chunk_stmt.query([])?;
     while let Some(row) = chunk_rows.next()? {
         for index in 0..3 {
@@ -249,10 +268,18 @@ pub(crate) fn corpus_fingerprint(connection: &Connection) -> Result<String, rusq
         }
         let revision: Vec<u8> = row.get(3)?;
         let chunk_index: i64 = row.get(4)?;
-        let keyword_hash: Vec<u8> = row.get(5)?;
+        let input_hash: Vec<u8> = row.get(5)?;
         hasher.update(&revision);
         hasher.update(&chunk_index.to_le_bytes());
-        hasher.update(&keyword_hash);
+        hasher.update(&input_hash);
+        if vector {
+            for column in 6..8 {
+                hasher.update(
+                    &row.get::<_, i64>(column)?
+                        .to_le_bytes(),
+                );
+            }
+        }
     }
 
     Ok(hasher

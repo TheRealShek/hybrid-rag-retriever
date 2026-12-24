@@ -123,7 +123,7 @@ pub(super) fn write_search_results(
         if explain {
             writeln!(
                 output,
-                "keyword_ms: {:.2}",
+                "\nTimings\n  keyword_ms: {:.2}",
                 search_elapsed.as_secs_f64() * 1000.0
             )?;
         }
@@ -149,7 +149,7 @@ pub(super) fn write_search_results(
         if explain {
             writeln!(
                 output,
-                "    headings: {} | tokens: {}",
+                "    headings: {}\n    tokens: {}\n",
                 hit.heading_path_json, hit.token_count
             )?;
         }
@@ -159,7 +159,7 @@ pub(super) fn write_search_results(
     if explain {
         writeln!(
             output,
-            "keyword_ms: {:.2}",
+            "Timings\n  keyword_ms: {:.2}",
             search_elapsed.as_secs_f64() * 1000.0
         )?;
     }

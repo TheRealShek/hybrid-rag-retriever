@@ -10,7 +10,8 @@ use tokenizers::{Encoding, PaddingParams, Tokenizer};
 use super::EMBEDDING_DIMENSIONS;
 use crate::DEFAULT_TOKENIZER_BLAKE3;
 
-const MODEL_BLAKE3: &str = "a85e4bee6a35baf214890310353795aa2bd220484d6237db953e841d7b10cb20";
+pub(super) const MODEL_BLAKE3: &str =
+    "a85e4bee6a35baf214890310353795aa2bd220484d6237db953e841d7b10cb20";
 const MAX_INPUT_TOKENS: usize = 512;
 const QUERY_INSTRUCTION: &str = "Represent this sentence for searching relevant passages: ";
 

@@ -2,7 +2,7 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, persist vectors and run scoped exact search. Wiring vector search into the CLI and combining it with BM25 are planned.
+Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search from the CLI. Vector evaluation and hybrid search are planned.
 
 ## Try it
 
@@ -37,6 +37,31 @@ cargo test --locked --features embeddings --test embedding cpu_embeddings_match_
 The test checks “Tokio tasks run concurrently.” both on its own and in a batch with “Use a channel to send messages between tasks.” It also checks the query “How do I send messages between tasks?” with BGE’s retrieval instruction. Each 384-element reference vector comes from the same BGE revision’s `model.safetensors` using Transformers 4.57.6 and PyTorch 2.16.0 on CPU, taking and normalizing the first token of `last_hidden_state`. The minimum cosine agreement is `0.999`.
 
 To check vector storage and search independently, run `cargo test --locked --test vector`. The fixtures supply unit-length vectors directly. The tests write and reopen a snapshot, then check tenant and source filtering, ranking and invalid rows.
+
+With the same model and runtime, run the corpus-to-vector integration test:
+
+```sh
+cargo test --locked --features embeddings --test vector builds_vector_snapshot_from_ingested_chunks -- --ignored
+```
+
+The test ingests a small corpus, builds and reopens a vector snapshot, and resolves the highest-ranked hit to its original passage. Library callers can use `VectorIndex::build_from_sqlite` with an initialized CPU encoder and a fresh destination directory. Build while ingestion is idle and resolve hits against the corpus revision used for the build.
+
+## Build and search a vector snapshot
+
+With the model and runtime environment variables above set, run these from the repository root after ingesting the Tokio docs as shown in the baseline instructions:
+
+```sh
+cargo run --locked --features embeddings -- build-vectors
+cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode vector --limit 5 --explain
+```
+
+The build embeds the entire corpus on CPU and defaults to `.hrr/vectors/` (under the selected `--data-dir`). It writes `vectors.f32` and `vector-map.sqlite3`. The destination must be fresh. After a corpus change, use a new directory with `--snapshot PATH` on both commands. Vector search rejects stale snapshots. Plain-text `--explain` separates citations from passages with blank lines and shows query embedding and ranking times in a separate section, and `--json` includes scores, text, and citation fields. BM25 remains the default search mode.
+
+Inspect the chunk-to-row mapping from a default build:
+
+```sh
+sqlite3 -readonly -header -column .hrr/vectors/vector-map.sqlite3 'SELECT tenant_id, source_id, relative_path, start_byte, end_byte, vector_row FROM occurrences ORDER BY vector_row LIMIT 5;'
+```
 
 ## Project docs
 

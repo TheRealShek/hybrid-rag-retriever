@@ -30,6 +30,8 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Embedding** is a numeric vector produced by a model from text. Vector search compares embeddings to rank passages by similarity.
 
+**Vector snapshot** stores embedding rows and their chunk locations for one read of the corpus. The locations let search results resolve to the original passages. The CLI uses the snapshot’s corpus fingerprint to reject results after the corpus changes.
+
 **CLS pooling** uses the model output for the first special token (`[CLS]`) as the vector for the entire input.
 
 **L2 normalization** scales a vector to length one, so the dot product between two normalized vectors equals their cosine similarity.

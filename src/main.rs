@@ -3,6 +3,8 @@ mod cli;
 use std::path::Path;
 use std::process::ExitCode;
 
+#[cfg(feature = "embeddings")]
+use clap::CommandFactory;
 use clap::Parser;
 use cli::args::{Cli, Command, SearchMode};
 
@@ -27,10 +29,46 @@ fn main() -> ExitCode {
             tenant,
             sources,
             mode: SearchMode::Bm25,
+            #[cfg(feature = "embeddings")]
+            snapshot,
             limit,
             explain,
-        } => cli::run_search(
-            data_dir, &query, &tenant, &sources, limit, explain, cli.json,
+        } => {
+            #[cfg(feature = "embeddings")]
+            if snapshot.is_some() {
+                Cli::command()
+                    .error(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        "--snapshot requires --mode vector",
+                    )
+                    .exit();
+            }
+            cli::run_search(
+                data_dir, &query, &tenant, &sources, limit, explain, cli.json,
+            )
+        }
+        #[cfg(feature = "embeddings")]
+        Command::BuildVectors { snapshot } => cli::vector::build(data_dir, snapshot, cli.json),
+        #[cfg(feature = "embeddings")]
+        Command::Search {
+            query,
+            tenant,
+            sources,
+            mode: SearchMode::Vector,
+            snapshot,
+            limit,
+            explain,
+        } => cli::vector::search(
+            data_dir,
+            snapshot,
+            &query,
+            &tenant,
+            &sources,
+            limit,
+            cli::vector::SearchOutput {
+                explain,
+                json: cli.json,
+            },
         ),
         Command::Eval { config } => cli::run_eval_cmd(
             &config,

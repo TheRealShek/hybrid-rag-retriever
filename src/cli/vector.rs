@@ -1,0 +1,193 @@
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
+
+use anyhow::{Context, anyhow};
+use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, EmbeddingError, VectorIndex};
+
+use super::{CliExit, validate_query};
+
+fn encoder() -> Result<BgePassageEncoder, CliExit> {
+    let model = std::env::var_os("HRR_BGE_MODEL")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            CliExit::invalid(anyhow!("set HRR_BGE_MODEL to the pinned BGE ONNX model"))
+        })?;
+    Ok(
+        BgePassageEncoder::new(Path::new(&model), Path::new(DEFAULT_TOKENIZER_PATH))
+            .context("loading CPU encoder")?,
+    )
+}
+
+pub(crate) fn build(
+    data_dir: &Path,
+    snapshot: Option<PathBuf>,
+    json: bool,
+) -> Result<ExitCode, CliExit> {
+    let snapshot = snapshot.unwrap_or_else(|| data_dir.join("vectors"));
+    VectorIndex::build_from_sqlite(data_dir, &snapshot, &mut encoder()?)
+        .with_context(|| format!("building vector snapshot at {}", snapshot.display()))?;
+
+    let mut output = io::stdout().lock();
+    if json {
+        writeln!(
+            output,
+            "{}",
+            serde_json::json!({"snapshot": snapshot.to_string_lossy()})
+        )
+    } else {
+        writeln!(output, "Built vector snapshot at {}", snapshot.display())
+    }
+    .context("writing build report")?;
+    output
+        .flush()
+        .context("flushing build report")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) struct SearchOutput {
+    pub(crate) explain: bool,
+    pub(crate) json: bool,
+}
+
+pub(crate) fn search(
+    data_dir: &Path,
+    snapshot: Option<PathBuf>,
+    query: &str,
+    tenant: &str,
+    sources: &[String],
+    limit: usize,
+    format: SearchOutput,
+) -> Result<ExitCode, CliExit> {
+    validate_query(query)?;
+    let snapshot = snapshot.unwrap_or_else(|| data_dir.join("vectors"));
+    let index = VectorIndex::open(&snapshot).with_context(|| {
+        format!(
+            "opening vector snapshot at {}; use hrr build-vectors to create one",
+            snapshot.display()
+        )
+    })?;
+    let mut encoder = encoder()?;
+
+    let embedding_start = Instant::now();
+    let query = encoder
+        .embed_query(query)
+        .map_err(|error| {
+            if matches!(error, EmbeddingError::InputTooLong { .. }) {
+                CliExit::invalid(error.into())
+            } else {
+                CliExit::operational(error.into())
+            }
+        })?;
+    let embedding_ms = embedding_start
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0;
+
+    let sources: Vec<_> = sources
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let search_start = Instant::now();
+    let mut hits = index
+        .search(&query, tenant, &sources)
+        .context("scoring vectors")?;
+    hits.truncate(limit);
+    let vector_ms = search_start
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0;
+    let passages = index
+        .load_corpus_passages(data_dir, &hits)
+        .context("loading vector passages")?;
+
+    let timings = format
+        .explain
+        .then_some(SearchTimings {
+            embedding_ms,
+            vector_ms,
+        });
+    write_results(&hits, passages, timings, format.json)
+        .context("writing vector search results")?;
+    Ok(ExitCode::SUCCESS)
+}
+
+struct SearchTimings {
+    embedding_ms: f64,
+    vector_ms: f64,
+}
+
+fn write_results(
+    hits: &[hrr::VectorHit<'_>],
+    passages: Vec<String>,
+    timings: Option<SearchTimings>,
+    json: bool,
+) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    if json {
+        let results: Vec<_> = hits
+            .iter()
+            .zip(passages)
+            .map(|(hit, text)| {
+                let location = hit.occurrence;
+                serde_json::json!({
+                    "source": location.source_id,
+                    "path": location.relative_path,
+                    "revision": blake3::Hash::from_bytes(location.revision).to_hex().to_string(),
+                    "start_byte": location.start_byte,
+                    "end_byte": location.end_byte,
+                    "score": hit.score,
+                    "text": text,
+                })
+            })
+            .collect();
+        let payload = if let Some(SearchTimings {
+            embedding_ms,
+            vector_ms,
+        }) = timings
+        {
+            serde_json::json!({"results": results, "embedding_ms": embedding_ms, "vector_ms": vector_ms})
+        } else {
+            serde_json::json!({"results": results})
+        };
+        serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
+        writeln!(output)?;
+    } else {
+        if hits.is_empty() {
+            writeln!(output, "No matches.")?;
+            if timings.is_some() {
+                writeln!(output)?;
+            }
+        }
+        let passage_break = if timings.is_some() { "\n" } else { "" };
+        for (rank, (hit, text)) in hits
+            .iter()
+            .zip(passages)
+            .enumerate()
+        {
+            let location = hit.occurrence;
+            writeln!(
+                output,
+                "[{}] {} / {} [{}..{}] (score {:.4})\n{passage_break}{text}\n",
+                rank + 1,
+                location.source_id,
+                location.relative_path,
+                location.start_byte,
+                location.end_byte,
+                hit.score,
+            )?;
+        }
+        if let Some(SearchTimings {
+            embedding_ms,
+            vector_ms,
+        }) = timings
+        {
+            writeln!(
+                output,
+                "Timings\n  embedding_ms: {embedding_ms:.2}\n  vector_ms: {vector_ms:.2}"
+            )?;
+        }
+    }
+    output.flush()
+}

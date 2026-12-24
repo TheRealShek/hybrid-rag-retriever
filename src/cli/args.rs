@@ -25,7 +25,13 @@ pub(crate) enum Command {
         #[arg(long)]
         tokenizer: Option<PathBuf>,
     },
-    /// Search indexed passages within one tenant (BM25 keyword search).
+    /// Build a CPU vector snapshot in a fresh directory.
+    #[cfg(feature = "embeddings")]
+    BuildVectors {
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
+    },
+    /// Search indexed passages within one tenant.
     Search {
         query: String,
         #[arg(long, value_parser = nonblank_id)]
@@ -34,6 +40,9 @@ pub(crate) enum Command {
         sources: Vec<String>,
         #[arg(long, value_enum, default_value_t = SearchMode::Bm25)]
         mode: SearchMode,
+        #[cfg(feature = "embeddings")]
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
         #[arg(long, default_value_t = 5, value_parser = parse_limit)]
         limit: usize,
         #[arg(long)]
@@ -49,6 +58,8 @@ pub(crate) enum Command {
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum SearchMode {
     Bm25,
+    #[cfg(feature = "embeddings")]
+    Vector,
 }
 
 fn parse_limit(raw: &str) -> Result<usize, String> {

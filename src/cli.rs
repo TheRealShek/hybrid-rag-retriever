@@ -1,5 +1,7 @@
 pub(super) mod args;
 mod output;
+#[cfg(feature = "embeddings")]
+pub(super) mod vector;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -107,13 +109,7 @@ pub(super) fn run_search(
     explain: bool,
     json: bool,
 ) -> Result<ExitCode, CliExit> {
-    // Reject blank queries before touching the index.
-    if query
-        .trim()
-        .is_empty()
-    {
-        return Err(CliExit::invalid(anyhow::anyhow!("query must not be blank")));
-    }
+    validate_query(query)?;
 
     // Refresh the index on demand.
     let index = if KeywordIndex::is_up_to_date(data_dir).context("checking keyword index")? {
@@ -148,6 +144,17 @@ pub(super) fn run_search(
         .context("writing search results")?;
 
     Ok(ExitCode::SUCCESS)
+}
+
+fn validate_query(query: &str) -> Result<(), CliExit> {
+    if query
+        .trim()
+        .is_empty()
+    {
+        return Err(CliExit::invalid(anyhow::anyhow!("query must not be blank")));
+    }
+
+    Ok(())
 }
 
 pub(super) fn run_eval_cmd(

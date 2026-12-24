@@ -1,6 +1,10 @@
 #[cfg(feature = "embeddings")]
+mod build;
+#[cfg(feature = "embeddings")]
 mod embedding;
 
+#[cfg(feature = "embeddings")]
+pub use build::{VectorBuildError, VectorCorpusError};
 #[cfg(feature = "embeddings")]
 pub use embedding::{BgePassageEncoder, EmbeddingError};
 
@@ -10,6 +14,8 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
+#[cfg(feature = "embeddings")]
+use rusqlite::OptionalExtension;
 use rusqlite::{Connection, OpenFlags, params};
 
 use super::{DEFAULT_CANDIDATE_LIMIT, compare_ranked_hits};
@@ -69,10 +75,14 @@ struct RowReference {
     occurrence: VectorOccurrence,
 }
 
+type WriteDocument<'a> = dyn FnMut(VectorDocument) -> Result<(), VectorError> + 'a;
+
 type Sources = BTreeMap<String, Vec<RowReference>>;
 
 /// A loaded vector snapshot with exact search over the requested tenant and sources.
 pub struct VectorIndex {
+    #[cfg(feature = "embeddings")]
+    snapshot_fingerprint: Option<String>,
     vectors: Vec<[f32; EMBEDDING_DIMENSIONS]>,
     tenants: BTreeMap<String, Sources>,
 }
@@ -88,17 +98,29 @@ impl VectorIndex {
         directory: &Path,
         documents: impl IntoIterator<Item = VectorDocument>,
     ) -> Result<(), VectorError> {
-        fs::create_dir(directory)?;
+        Self::create_snapshot(directory, |write| {
+            for document in documents {
+                write(document)?;
+            }
+            Ok(None)
+        })
+    }
+
+    fn create_snapshot<E: From<VectorError>>(
+        directory: &Path,
+        produce: impl FnOnce(&mut WriteDocument<'_>) -> Result<Option<String>, E>,
+    ) -> Result<(), E> {
+        fs::create_dir(directory).map_err(VectorError::from)?;
         let mapping_path = directory.join(MAPPING_FILE);
         let vectors_path = directory.join(VECTORS_FILE);
         let mut created_files = Vec::with_capacity(2);
-        let result = (|| -> Result<(), VectorError> {
-            drop(File::create_new(&mapping_path)?);
+        let result = (|| -> Result<(), E> {
+            drop(File::create_new(&mapping_path).map_err(VectorError::from)?);
             created_files.push(&mapping_path);
-            let vectors = File::create_new(&vectors_path)?;
+            let vectors = File::create_new(&vectors_path).map_err(VectorError::from)?;
             created_files.push(&vectors_path);
 
-            write_snapshot(&mapping_path, vectors, documents)
+            write_snapshot(&mapping_path, vectors, produce)
         })();
         result.inspect_err(|_| {
             for path in created_files {
@@ -119,6 +141,25 @@ impl VectorIndex {
             directory.join(MAPPING_FILE),
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
+        #[cfg(feature = "embeddings")]
+        let snapshot_fingerprint = {
+            let has_fingerprint = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'corpus_snapshot')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
+            if has_fingerprint {
+                connection
+                    .query_row(
+                        "SELECT fingerprint FROM corpus_snapshot WHERE id = 1",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+            } else {
+                None
+            }
+        };
         let mut statement = connection.prepare(
             "SELECT tenant_id, source_id, relative_path, revision, start_byte, end_byte, vector_row
              FROM occurrences ORDER BY vector_row",
@@ -126,6 +167,8 @@ impl VectorIndex {
         let mut rows = statement.query([])?;
         let mut file = BufReader::new(File::open(directory.join(VECTORS_FILE))?);
         let mut index = Self {
+            #[cfg(feature = "embeddings")]
+            snapshot_fingerprint,
             vectors: Vec::new(),
             tenants: BTreeMap::new(),
         };
@@ -249,26 +292,30 @@ impl VectorIndex {
     }
 }
 
-fn write_snapshot(
+fn write_snapshot<E: From<VectorError>>(
     mapping_path: &Path,
     vectors: File,
-    documents: impl IntoIterator<Item = VectorDocument>,
-) -> Result<(), VectorError> {
+    produce: impl FnOnce(&mut WriteDocument<'_>) -> Result<Option<String>, E>,
+) -> Result<(), E> {
     let mut connection = Connection::open_with_flags(
         mapping_path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
-    let transaction = connection.transaction()?;
-    transaction.execute_batch(SCHEMA)?;
+    )
+    .map_err(VectorError::from)?;
+    let transaction = connection
+        .transaction()
+        .map_err(VectorError::from)?;
+    transaction
+        .execute_batch(SCHEMA)
+        .map_err(VectorError::from)?;
     let mut file = BufWriter::new(vectors);
 
-    {
-        let mut insert =
-            transaction.prepare("INSERT INTO occurrences VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
-        for (row_index, document) in documents
-            .into_iter()
-            .enumerate()
-        {
+    let fingerprint = {
+        let mut insert = transaction
+            .prepare("INSERT INTO occurrences VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+            .map_err(VectorError::from)?;
+        let mut row_index = 0;
+        produce(&mut |document| {
             let occurrence = document.occurrence;
             validate_occurrence(&occurrence)?;
             validate_vector(&document.embedding)?;
@@ -284,14 +331,33 @@ fn write_snapshot(
             for value in document.embedding {
                 file.write_all(&value.to_le_bytes())?;
             }
-        }
+            row_index += 1;
+            Ok(())
+        })?
+    };
+    if let Some(fingerprint) = fingerprint {
+        transaction
+            .execute_batch(
+                "CREATE TABLE corpus_snapshot (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                fingerprint TEXT NOT NULL
+            ) STRICT",
+            )
+            .map_err(VectorError::from)?;
+        transaction
+            .execute("INSERT INTO corpus_snapshot VALUES (1, ?1)", [fingerprint])
+            .map_err(VectorError::from)?;
     }
 
     // A reader can see the mapping only after the complete vector file is on disk.
-    file.flush()?;
+    file.flush()
+        .map_err(VectorError::from)?;
     file.get_ref()
-        .sync_all()?;
-    transaction.commit()?;
+        .sync_all()
+        .map_err(VectorError::from)?;
+    transaction
+        .commit()
+        .map_err(VectorError::from)?;
     Ok(())
 }
 

@@ -2,6 +2,8 @@ mod read;
 
 pub use read::{ChunkLocation, CorpusReadError, load_chunk_texts};
 pub(crate) use read::{corpus_fingerprint, open_for_read, visit_chunks};
+#[cfg(feature = "embeddings")]
+pub(crate) use read::{load_chunk_texts_from, vector_fingerprint};
 
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};

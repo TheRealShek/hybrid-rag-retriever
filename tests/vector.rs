@@ -329,3 +329,87 @@ fn failed_snapshot_write_preserves_unrelated_files() {
 
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[cfg(feature = "embeddings")]
+#[test]
+#[ignore = "requires the pinned BGE model and ONNX Runtime CPU library"]
+fn builds_vector_snapshot_from_ingested_chunks() {
+    use std::path::Path;
+
+    use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, VectorBuildError};
+
+    let root = fresh_snapshot();
+    let source = root.join("source");
+    let data = root.join("data");
+    let vectors = root.join("vectors");
+    fs::create_dir_all(&source).unwrap();
+
+    let passage = "Use a channel to send messages between tasks.";
+    for number in 0..16 {
+        fs::write(
+            source.join(format!("background-{number:02}.txt")),
+            "Tokio tasks run concurrently.",
+        )
+        .unwrap();
+    }
+    fs::write(
+        source.join("channels.md"),
+        format!("# Tokio channels\n\n{passage}\n"),
+    )
+    .unwrap();
+    ingest(&source, "rust", "tokio", &data).unwrap();
+
+    let model_path = PathBuf::from(std::env::var_os("HRR_BGE_MODEL").expect("set HRR_BGE_MODEL"));
+    let mut encoder =
+        BgePassageEncoder::new(&model_path, Path::new(DEFAULT_TOKENIZER_PATH)).unwrap();
+    VectorIndex::build_from_sqlite(&data, &vectors, &mut encoder).unwrap();
+    assert!(VectorIndex::build_from_sqlite(&data, &vectors, &mut encoder).is_err());
+
+    let index = VectorIndex::open(&vectors).unwrap();
+    let query = encoder
+        .embed_query("How do I send messages between tasks?")
+        .unwrap();
+    let hits = index
+        .search(&query, "rust", &["tokio"])
+        .unwrap();
+    assert_eq!(hits.len(), 17);
+    assert_eq!(
+        hits[0]
+            .occurrence
+            .relative_path,
+        "channels.md"
+    );
+    assert_eq!(
+        load_chunk_texts(
+            &data,
+            [hits[0]
+                .occurrence
+                .borrowed()]
+        )
+        .unwrap(),
+        [passage]
+    );
+    assert!(
+        index
+            .search(&query, "other", &[])
+            .unwrap()
+            .is_empty()
+    );
+
+    // Corrupt the last chunk after the first batch can already be written.
+    let connection = rusqlite::Connection::open(data.join("corpus.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE chunks SET end_byte = 9999 WHERE relative_path = 'channels.md'",
+            [],
+        )
+        .unwrap();
+    let failed = root.join("failed");
+    assert!(matches!(
+        VectorIndex::build_from_sqlite(&data, &failed, &mut encoder),
+        Err(VectorBuildError::Corpus(_))
+    ));
+    assert!(!failed.exists());
+
+    fs::remove_dir_all(&root).unwrap();
+}

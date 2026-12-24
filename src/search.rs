@@ -7,7 +7,7 @@ pub use keyword::{
 };
 pub(crate) use keyword::{IndexSnapshot, build_and_open_snapshot, open_snapshot};
 #[cfg(feature = "embeddings")]
-pub use vector::{BgePassageEncoder, EmbeddingError};
+pub use vector::{BgePassageEncoder, EmbeddingError, VectorBuildError, VectorCorpusError};
 pub use vector::{VectorDocument, VectorError, VectorHit, VectorIndex, VectorOccurrence};
 
 /// Default candidate depth per retrieval method (from `docs/SPEC.md`).
