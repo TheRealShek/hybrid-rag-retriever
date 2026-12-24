@@ -345,7 +345,8 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     assert_eq!(report["vector"]["device"], "cpu");
     assert_eq!(report["modes"][0]["mode"], "bm25");
     assert_eq!(report["modes"][1]["mode"], "vector");
-    for mode in [0, 1] {
+    assert_eq!(report["modes"][2]["mode"], "hybrid");
+    for mode in [0, 1, 2] {
         let metrics = &report["modes"][mode];
         assert_eq!(metrics["status"], "ok");
         assert_eq!(metrics["mean_hit_at_k"], 1.0);
@@ -362,7 +363,54 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
             citation["revision"]
         );
     }
-    assert_eq!(report["modes"][2]["status"], "unavailable");
+    assert_eq!(report["hybrid"]["packed"]["mean_hit_at_k"], 1.0);
+    assert_eq!(report["hybrid"]["lost_spans"], 0);
+    assert_eq!(report["hybrid"]["gained_spans"], 0);
+
+    let mut small_eval = eval.to_vec();
+    small_eval.extend([
+        "--budget",
+        "1",
+        "--bm25-weight",
+        "0.5",
+        "--vector-weight",
+        "2",
+    ]);
+    let packed = checked(&small_eval);
+    assert_eq!(packed["modes"][2]["mean_hit_at_k"], 1.0);
+    assert_eq!(packed["hybrid"]["packed"]["mean_hit_at_k"], 0.0);
+    assert_eq!(packed["hybrid"]["per_question"][0]["token_count"], 0);
+    assert_eq!(packed["hybrid"]["lost_spans"], 1);
+    assert_eq!(packed["hybrid"]["bm25_weight"], 0.5);
+    assert_eq!(packed["hybrid"]["vector_weight"], 2.0);
+    assert_eq!(packed["hybrid"]["budget"], 1);
+
+    let mut with_copy = question.clone();
+    with_copy["sources"] = serde_json::json!(["tokio", "copies"]);
+    fs::write(&questions, format!("{with_copy}\n")).unwrap();
+    let duplicate_config = fixture.join("duplicate-eval.toml");
+    fs::write(
+        &duplicate_config,
+        format!(
+            "questions_path = {:?}\nmodes = ['hybrid']\ncandidate_limit = 2\nresult_limit = 2\n",
+            questions
+        ),
+    )
+    .unwrap();
+    let duplicate_report = checked(&[
+        "eval",
+        "--config",
+        duplicate_config
+            .to_str()
+            .unwrap(),
+    ]);
+    let raw = &duplicate_report["modes"][0];
+    assert_eq!(raw["per_question"][0]["duplicate_slots"], 1);
+    assert_eq!(raw["total_duplicate_slots"], 1);
+    assert_eq!(
+        duplicate_report["hybrid"]["packed"]["total_duplicate_slots"],
+        0
+    );
 
     let mut oversized = question.clone();
     oversized["question"] = "channel "

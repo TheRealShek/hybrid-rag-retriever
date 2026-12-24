@@ -50,12 +50,16 @@ impl HybridSearch {
         if !(1..=MAX_CONTEXT_BUDGET).contains(&budget) {
             return Err(PackingError::InvalidBudget);
         }
-        let tokenizer = Chunker::from_pinned_file(
-            Path::new(DEFAULT_TOKENIZER_PATH),
-            DEFAULT_TOKENIZER_BLAKE3,
-            DEFAULT_MAX_TOKENS,
-        )?;
+        let tokenizer = load_context_tokenizer()?;
+        self.pack_with_tokenizer(&tokenizer, limit, budget)
+    }
 
+    pub(crate) fn pack_with_tokenizer(
+        &self,
+        tokenizer: &Chunker,
+        limit: usize,
+        budget: usize,
+    ) -> Result<PackedContext<'_>, PackingError> {
         // Collect all candidate citations before the result limit can stop packing.
         let mut group_by_text: HashMap<&str, usize> = HashMap::new();
         let mut unique: Vec<PackedPassage<'_>> = Vec::new();
@@ -142,6 +146,14 @@ impl HybridSearch {
         }
         Ok(packed)
     }
+}
+
+pub(crate) fn load_context_tokenizer() -> Result<Chunker, PackingError> {
+    Ok(Chunker::from_pinned_file(
+        Path::new(DEFAULT_TOKENIZER_PATH),
+        DEFAULT_TOKENIZER_BLAKE3,
+        DEFAULT_MAX_TOKENS,
+    )?)
 }
 
 #[cfg(test)]

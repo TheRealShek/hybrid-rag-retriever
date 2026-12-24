@@ -109,6 +109,8 @@ fn main() -> ExitCode {
             config,
             #[cfg(feature = "embeddings")]
             snapshot,
+            #[cfg(feature = "embeddings")]
+            hybrid,
         } => cli::run_eval_cmd(
             &config,
             cli.data_dir
@@ -116,6 +118,8 @@ fn main() -> ExitCode {
             cli.json,
             #[cfg(feature = "embeddings")]
             snapshot.as_deref(),
+            #[cfg(feature = "embeddings")]
+            hybrid,
         ),
     };
 

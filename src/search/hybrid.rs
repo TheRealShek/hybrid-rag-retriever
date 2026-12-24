@@ -1,4 +1,5 @@
 mod packing;
+pub(crate) use packing::load_context_tokenizer;
 
 pub use packing::{
     DEFAULT_CONTEXT_BUDGET, MAX_CONTEXT_BUDGET, PackedContext, PackedPassage, PackingError,
@@ -9,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use super::vector::EMBEDDING_DIMENSIONS;
 use super::{
-    DEFAULT_CANDIDATE_LIMIT, FusedHit, KeywordError, VectorCorpusError, VectorError, VectorIndex,
-    WeightedRrf, open_snapshot,
+    DEFAULT_CANDIDATE_LIMIT, FusedHit, KeywordError, KeywordIndex, VectorCorpusError, VectorError,
+    VectorIndex, WeightedRrf, open_snapshot,
 };
 use crate::{ChunkLocation, CorpusReadError, corpus};
 
@@ -59,35 +60,18 @@ pub fn search_hybrid(
     limit: usize,
 ) -> Result<HybridSearch, HybridError> {
     let keyword_snapshot = open_snapshot(data_dir)?.ok_or(HybridError::KeywordSnapshot)?;
-    let (tenant, sources) = scope;
-
-    let started = Instant::now();
-    let bm25 = keyword_snapshot
-        .index
-        .search(
-            query,
-            tenant,
-            (!sources.is_empty()).then_some(sources),
-            DEFAULT_CANDIDATE_LIMIT,
-        )?;
-    let keyword_time = started.elapsed();
-    let started = Instant::now();
-    let vectors = vector_index.search(query_vector, tenant, sources)?;
-    let vector_time = started.elapsed();
-
-    let started = Instant::now();
-    let mut fused = fusion.fuse(
-        bm25.iter()
-            .map(super::KeywordHit::location),
-        vectors
-            .iter()
-            .map(|hit| {
-                hit.occurrence
-                    .borrowed()
-            }),
-    );
-    fused.truncate(limit);
-    let fusion_time = started.elapsed();
+    let mut ranking = rank_hybrid(
+        &keyword_snapshot.index,
+        vector_index,
+        query,
+        query_vector,
+        scope,
+        fusion,
+        DEFAULT_CANDIDATE_LIMIT,
+    )?;
+    ranking
+        .hits
+        .truncate(limit);
 
     // Validate both ranked snapshots and resolve citations from the same read.
     let mut connection = corpus::open_for_read(data_dir).map_err(CorpusReadError::from)?;
@@ -102,55 +86,118 @@ pub fn search_hybrid(
     vector_index.verify_fingerprint(
         &VectorIndex::fingerprint_corpus(&transaction).map_err(CorpusReadError::from)?,
     )?;
-    let texts = corpus::load_chunk_texts_from(
-        &transaction,
-        fused
+    ranking
+        .resolve(&transaction)
+        .map_err(HybridError::from)
+}
+
+/// Owns ranked locations so evaluation can resolve them after all queries have run.
+pub(crate) struct HybridRanking {
+    hits: Vec<FusedHit>,
+    keyword_time: Duration,
+    vector_time: Duration,
+    fusion_time: Duration,
+}
+
+pub(crate) fn rank_hybrid(
+    keyword_index: &KeywordIndex,
+    vector_index: &VectorIndex,
+    query: &str,
+    query_vector: &[f32; EMBEDDING_DIMENSIONS],
+    scope: (&str, &[&str]),
+    fusion: WeightedRrf,
+    candidate_limit: usize,
+) -> Result<HybridRanking, HybridError> {
+    let (tenant, sources) = scope;
+
+    let started = Instant::now();
+    let bm25 = keyword_index.search(
+        query,
+        tenant,
+        (!sources.is_empty()).then_some(sources),
+        candidate_limit,
+    )?;
+    let keyword_time = started.elapsed();
+    let started = Instant::now();
+    let vectors = vector_index.search_with_limit(query_vector, tenant, sources, candidate_limit)?;
+    let vector_time = started.elapsed();
+
+    let started = Instant::now();
+    let fused = fusion.fuse(
+        bm25.iter()
+            .map(super::KeywordHit::location),
+        vectors
             .iter()
             .map(|hit| {
-                hit.location
-                    .clone()
+                hit.occurrence
+                    .borrowed()
             }),
-    )?;
+    );
+    let fusion_time = started.elapsed();
 
-    let passages = fused
+    let hits = fused
         .into_iter()
-        .zip(texts)
-        .map(|(hit, text)| {
+        .map(|hit| {
             let FusedHit {
                 location,
                 score,
                 bm25_rank,
                 vector_rank,
             } = hit;
-            HybridPassage {
-                hit: FusedHit {
-                    location: ChunkLocation {
-                        tenant_id: location
-                            .tenant_id
-                            .to_owned(),
-                        source_id: location
-                            .source_id
-                            .to_owned(),
-                        relative_path: location
-                            .relative_path
-                            .to_owned(),
-                        revision: location.revision,
-                        start_byte: location.start_byte,
-                        end_byte: location.end_byte,
-                    },
-                    score,
-                    bm25_rank,
-                    vector_rank,
+            FusedHit {
+                location: ChunkLocation {
+                    tenant_id: location
+                        .tenant_id
+                        .to_owned(),
+                    source_id: location
+                        .source_id
+                        .to_owned(),
+                    relative_path: location
+                        .relative_path
+                        .to_owned(),
+                    revision: location.revision,
+                    start_byte: location.start_byte,
+                    end_byte: location.end_byte,
                 },
-                text,
+                score,
+                bm25_rank,
+                vector_rank,
             }
         })
         .collect();
-
-    Ok(HybridSearch {
-        passages,
+    Ok(HybridRanking {
+        hits,
         keyword_time,
         vector_time,
         fusion_time,
     })
+}
+
+impl HybridRanking {
+    pub(crate) fn resolve(
+        self,
+        connection: &rusqlite::Connection,
+    ) -> Result<HybridSearch, CorpusReadError> {
+        let texts = corpus::load_chunk_texts_from(
+            connection,
+            self.hits
+                .iter()
+                .map(|hit| {
+                    hit.location
+                        .borrowed()
+                }),
+        )?;
+        let passages = self
+            .hits
+            .into_iter()
+            .zip(texts)
+            .map(|(hit, text)| HybridPassage { hit, text })
+            .collect();
+        Ok(HybridSearch {
+            passages,
+            keyword_time: self.keyword_time,
+            vector_time: self.vector_time,
+            fusion_time: self.fusion_time,
+        })
+    }
 }

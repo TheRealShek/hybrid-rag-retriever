@@ -37,6 +37,35 @@ pub(super) fn write_vector_eval_report(
     output.flush()
 }
 
+#[cfg(feature = "embeddings")]
+pub(super) fn write_hybrid_eval_report(
+    report: &hrr::HybridEvalReport,
+    json: bool,
+) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    if json {
+        return write_eval_json(&mut output, report);
+    }
+
+    let eval = &report
+        .retrieval
+        .report;
+    let hybrid = &report.hybrid;
+    write_eval_text(&mut output, eval)?;
+    writeln!(
+        output,
+        "\nHybrid packing budget={} bm25_weight={} vector_weight={}",
+        hybrid.budget, hybrid.bm25_weight, hybrid.vector_weight,
+    )?;
+    write_eval_mode(&mut output, &hybrid.packed, eval.result_limit)?;
+    writeln!(
+        output,
+        "  Evidence spans lost={} gained={}",
+        hybrid.lost_spans, hybrid.gained_spans
+    )?;
+    output.flush()
+}
+
 fn write_eval_json(output: &mut impl Write, report: &impl serde::Serialize) -> io::Result<()> {
     serde_json::to_writer_pretty(&mut *output, report).map_err(io::Error::other)?;
     writeln!(output)?;
@@ -50,58 +79,65 @@ fn write_eval_text(output: &mut impl Write, report: &EvalReport) -> io::Result<(
         report.split, report.result_limit, report.candidate_limit
     )?;
 
-    // Only available modes have retrieval metrics.
     for mode in &report.modes {
-        if mode.status != "ok" {
-            writeln!(output, "  mode={}: {}", mode.mode, mode.status)?;
-            continue;
-        }
-        writeln!(
-            output,
-            "  mode={}: questions={} answerable={} ndcg_denom={} (excluded={}) unanswerable={} (returned={})",
-            mode.mode,
-            mode.question_count,
-            mode.answerable_count,
-            mode.ndcg_denominator,
-            mode.ndcg_excluded_zero_ideal,
-            mode.unanswerable_count,
-            mode.unanswerable_returned
-        )?;
-        writeln!(
-            output,
-            "    Recall@{}={:.4}  Hit@{}={:.4}  MRR={:.4}  nDCG@{}={:.4}  duplicates={}",
-            report.result_limit,
-            mode.mean_recall_at_k,
-            report.result_limit,
-            mode.mean_hit_at_k,
-            mode.mean_mrr,
-            report.result_limit,
-            mode.mean_ndcg_at_k,
-            mode.total_duplicate_slots
-        )?;
+        write_eval_mode(output, mode, report.result_limit)?;
+    }
+    Ok(())
+}
 
-        // Categories without answerable questions have no scores.
-        for (category, summary) in &mode.by_category {
-            if let (Some(recall), Some(hit), Some(mrr)) = (
-                summary.mean_recall_at_k,
-                summary.mean_hit_at_k,
-                summary.mean_mrr,
-            ) {
-                let ndcg = summary
-                    .mean_ndcg_at_k
-                    .map_or_else(|| "n/a".to_owned(), |value| format!("{value:.4}"));
-                writeln!(
-                    output,
-                    "    [{category}] n={}  R={recall:.4}  H={hit:.4}  MRR={mrr:.4}  nDCG={ndcg}",
-                    summary.count
-                )?;
-            } else {
-                writeln!(
-                    output,
-                    "    [{category}] n={}  (unanswerable)",
-                    summary.count
-                )?;
-            }
+fn write_eval_mode(
+    output: &mut impl Write,
+    mode: &hrr::ModeReport,
+    result_limit: usize,
+) -> io::Result<()> {
+    if mode.status != "ok" {
+        return writeln!(output, "  mode={}: {}", mode.mode, mode.status);
+    }
+    writeln!(
+        output,
+        "  mode={}: questions={} answerable={} ndcg_denom={} (excluded={}) unanswerable={} (returned={})",
+        mode.mode,
+        mode.question_count,
+        mode.answerable_count,
+        mode.ndcg_denominator,
+        mode.ndcg_excluded_zero_ideal,
+        mode.unanswerable_count,
+        mode.unanswerable_returned
+    )?;
+    writeln!(
+        output,
+        "    Recall@{}={:.4}  Hit@{}={:.4}  MRR={:.4}  nDCG@{}={:.4}  duplicates={}",
+        result_limit,
+        mode.mean_recall_at_k,
+        result_limit,
+        mode.mean_hit_at_k,
+        mode.mean_mrr,
+        result_limit,
+        mode.mean_ndcg_at_k,
+        mode.total_duplicate_slots
+    )?;
+
+    // Categories without answerable questions have no scores.
+    for (category, summary) in &mode.by_category {
+        if let (Some(recall), Some(hit), Some(mrr)) = (
+            summary.mean_recall_at_k,
+            summary.mean_hit_at_k,
+            summary.mean_mrr,
+        ) {
+            let ndcg = summary
+                .mean_ndcg_at_k
+                .map_or_else(|| "n/a".to_owned(), |value| format!("{value:.4}"));
+            writeln!(
+                output,
+                "    [{category}] n={}  R={recall:.4}  H={hit:.4}  MRR={mrr:.4}  nDCG={ndcg}",
+                summary.count
+            )?;
+        } else {
+            writeln!(
+                output,
+                "    [{category}] n={}  (unanswerable)",
+                summary.count
+            )?;
         }
     }
     Ok(())

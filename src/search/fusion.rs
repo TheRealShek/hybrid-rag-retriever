@@ -52,6 +52,11 @@ impl WeightedRrf {
         Ok(Self { bm25, vector })
     }
 
+    /// Return the weights in BM25, vector order.
+    pub fn weights(self) -> (f32, f32) {
+        (self.bm25, self.vector)
+    }
+
     /// Merge ranked lists by full chunk identity, keeping the first rank in each
     /// list. A zero-weight list contributes no candidates or ranks.
     pub fn fuse<'a>(

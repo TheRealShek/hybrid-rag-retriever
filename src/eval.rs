@@ -3,6 +3,13 @@ mod vector;
 
 #[cfg(feature = "embeddings")]
 pub use vector::{VectorEvalError, VectorEvalMetadata, VectorEvalReport, run_eval_with_vectors};
+#[cfg(feature = "embeddings")]
+mod hybrid;
+#[cfg(feature = "embeddings")]
+pub use hybrid::{
+    HybridEvalError, HybridEvalOptions, HybridEvalReport, HybridPackingReport, QuestionPacking,
+    run_eval_with_hybrid,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -176,7 +183,7 @@ pub struct RankedSpan {
     pub score: f32,
 }
 
-/// Per-question evaluation metrics before deduplication and token packing.
+/// Per-question metrics for a ranked list or for the passages retained after packing.
 #[derive(Clone, Debug, Serialize)]
 pub struct QuestionMetrics {
     pub id: String,
@@ -496,6 +503,16 @@ pub fn score_question(
     corpus_chunk_grades: &[u8],
     result_limit: usize,
 ) -> QuestionMetrics {
+    score_with_citations(question, candidates, &[], corpus_chunk_grades, result_limit)
+}
+
+fn score_with_citations(
+    question: &EvalQuestion,
+    candidates: &[RankedSpan],
+    alternate_citations: &[Vec<RankedSpan>],
+    corpus_chunk_grades: &[u8],
+    result_limit: usize,
+) -> QuestionMetrics {
     let top_k = &candidates[..candidates
         .len()
         .min(result_limit)];
@@ -538,18 +555,8 @@ pub fn score_question(
         .filter(|span| span.grade >= 2)
         .collect();
 
-    // Compute Recall@k and Hit@k over the union of ranges from the top-k results per revision.
-    let mut top_k_ranges: RangeMap<'_> = HashMap::new();
-    for hit in top_k {
-        top_k_ranges
-            .entry((&hit.source, &hit.path, &hit.revision))
-            .or_default()
-            .push((hit.start_byte, hit.end_byte));
-    }
-    for ranges in top_k_ranges.values_mut() {
-        merge_intervals(ranges);
-    }
-
+    // Citations of the same passage contribute coverage at the same rank.
+    let top_k_ranges = covered_ranges(top_k, alternate_citations);
     let covered_spans = eligible
         .iter()
         .filter(|span| is_span_covered(span, &top_k_ranges))
@@ -562,7 +569,7 @@ pub fn score_question(
     let hit_at_k = if covered_spans > 0 { 1.0 } else { 0.0 };
 
     // Compute evidence-completion MRR across the full candidate list.
-    let mrr = compute_completion_mrr(&eligible, candidates);
+    let mrr = compute_completion_mrr(&eligible, candidates, alternate_citations);
 
     // Compute nDCG@k using each individual chunk's highest fully contained in-scope span grade.
     let ideal_dcg = compute_ideal_dcg(corpus_chunk_grades, result_limit);
@@ -574,7 +581,10 @@ pub fn score_question(
             .iter()
             .enumerate()
         {
-            let grade = chunk_grade(hit, &in_scope_evidence);
+            let grade = citations_at_rank(hit, alternate_citations, index)
+                .map(|citation| chunk_grade(citation, &in_scope_evidence))
+                .max()
+                .unwrap_or(0);
             if grade > 0 {
                 dcg += dcg_gain(grade) / ((index as f64 + 2.0).log2());
             }
@@ -604,17 +614,58 @@ pub fn score_question(
     }
 }
 
-fn compute_completion_mrr(eligible: &[&EvidenceSpan], candidates: &[RankedSpan]) -> f64 {
+fn citations_at_rank<'a>(
+    hit: &'a RankedSpan,
+    alternate_citations: &'a [Vec<RankedSpan>],
+    index: usize,
+) -> impl Iterator<Item = &'a RankedSpan> {
+    std::iter::once(hit).chain(
+        alternate_citations
+            .get(index)
+            .into_iter()
+            .flatten(),
+    )
+}
+
+fn covered_ranges<'a>(
+    hits: &'a [RankedSpan],
+    alternate_citations: &'a [Vec<RankedSpan>],
+) -> RangeMap<'a> {
+    let mut ranges: RangeMap<'_> = HashMap::new();
+    for (index, hit) in hits
+        .iter()
+        .enumerate()
+    {
+        for citation in citations_at_rank(hit, alternate_citations, index) {
+            ranges
+                .entry((&citation.source, &citation.path, &citation.revision))
+                .or_default()
+                .push((citation.start_byte, citation.end_byte));
+        }
+    }
+    for intervals in ranges.values_mut() {
+        merge_intervals(intervals);
+    }
+    ranges
+}
+
+fn compute_completion_mrr(
+    eligible: &[&EvidenceSpan],
+    candidates: &[RankedSpan],
+    alternate_citations: &[Vec<RankedSpan>],
+) -> f64 {
     let mut accumulated: RangeMap<'_> = HashMap::new();
     for (index, hit) in candidates
         .iter()
         .enumerate()
     {
-        let entry = accumulated
-            .entry((&hit.source, &hit.path, &hit.revision))
-            .or_default();
-        entry.push((hit.start_byte, hit.end_byte));
-        merge_intervals(entry);
+        for citation in citations_at_rank(hit, alternate_citations, index) {
+            let entry = accumulated
+                .entry((&citation.source, &citation.path, &citation.revision))
+                .or_default();
+            entry.push((citation.start_byte, citation.end_byte));
+            merge_intervals(entry);
+        }
 
         if eligible
             .iter()
@@ -736,7 +787,7 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
         #[cfg(feature = "embeddings")]
         false,
     )?;
-    evaluate_modes(config, dataset, None)
+    evaluate_modes(config, dataset, Vec::new(), None)
 }
 
 struct EvalDataset {
@@ -798,19 +849,23 @@ impl EvalDataset {
 fn evaluate_modes(
     config: &EvalConfig,
     dataset: EvalDataset,
-    mut vector_report: Option<ModeReport>,
+    mut supplied_reports: Vec<ModeReport>,
+    mut keyword_snapshot: Option<IndexSnapshot>,
 ) -> Result<EvalReport, EvalError> {
-    let mut keyword_index_bytes = None;
+    let mut keyword_index_bytes = keyword_snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.dir_bytes);
     let mut mode_reports = Vec::with_capacity(
         config
             .modes
             .len(),
     );
     for mode in &config.modes {
-        if mode == "vector"
-            && let Some(report) = vector_report.take()
+        if let Some(index) = supplied_reports
+            .iter()
+            .position(|report| &report.mode == mode)
         {
-            mode_reports.push(report);
+            mode_reports.push(supplied_reports.remove(index));
             continue;
         }
         if mode != "bm25" {
@@ -837,7 +892,10 @@ fn evaluate_modes(
             continue;
         }
 
-        let snapshot = open_bm25_snapshot(&config.data_dir, &dataset.corpus_digest)?;
+        let snapshot = match keyword_snapshot.take() {
+            Some(snapshot) => snapshot,
+            None => open_bm25_snapshot(&config.data_dir, &dataset.corpus_digest)?,
+        };
         keyword_index_bytes = Some(snapshot.dir_bytes);
 
         let per_question = evaluate_bm25_questions(&snapshot.index, &dataset, config)?;

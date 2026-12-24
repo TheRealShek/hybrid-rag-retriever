@@ -48,7 +48,7 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Relevant evidence** is source material that helps answer a particular question. A question may require evidence from several passages.
 
-**Evidence span** is a passage marked in a specific document revision for evaluating a question. Its location stays fixed when chunk boundaries change.
+**Evidence span** is a passage marked in a specific document revision for evaluating a question. Its location stays fixed when chunk boundaries change. Hybrid evaluation tracks which labeled spans are covered before and after packing.
 
 **Unanswerable question** is a question whose answer is absent from the searchable material in the selected workspace.
 

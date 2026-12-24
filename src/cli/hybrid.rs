@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use hrr::{
     ChunkLocation, DEFAULT_CANDIDATE_LIMIT, DEFAULT_CONTEXT_BUDGET, HybridError, HybridSearch,
-    KeywordError, PackedContext, WeightedRrf, search_hybrid,
+    KeywordError, PackedContext, search_hybrid,
 };
 
 use super::args::HybridOptions;
@@ -23,13 +23,8 @@ pub(crate) fn search(
     format: SearchOutput,
 ) -> Result<ExitCode, CliExit> {
     validate_query(query)?;
-    let bm25_weight = options
-        .bm25_weight
-        .unwrap_or(1.0);
-    let vector_weight = options
-        .vector_weight
-        .unwrap_or(1.0);
-    let fusion = WeightedRrf::new(bm25_weight, vector_weight)
+    let fusion = options
+        .fusion()
         .map_err(|error| CliExit::invalid(error.into()))?;
     let index = open_snapshot(data_dir, snapshot)?;
     let mut encoder = encoder()?;
@@ -68,7 +63,7 @@ pub(crate) fn search(
         budget,
         format,
         embedding_time,
-        (bm25_weight, vector_weight),
+        fusion.weights(),
     )
     .context("writing hybrid search results")?;
     Ok(ExitCode::SUCCESS)

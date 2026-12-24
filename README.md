@@ -2,7 +2,7 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search, weighted hybrid ranking, and BM25/vector evaluation from the CLI.
+Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search, weighted hybrid search, and evaluation of all three modes from the CLI.
 
 ## Try it
 
@@ -71,9 +71,9 @@ With a current keyword index and vector snapshot, run:
 cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --bm25-weight 0.5 --vector-weight 2 --budget 1024 --explain
 ```
 
-Each rank contributes `weight / (60 + rank)`, with ranks starting at 1. Both weights default to `1`, which gives ordinary reciprocal rank fusion. Use finite nonnegative weights with at least one positive weight. A zero weight excludes that ranked list from fusion, though hybrid search still checks both indexes. `--explain` shows the weights, contributing ranks, passage token counts, and timings. Hybrid search shows identical text once and retains every citation for it from the eligible candidates. `--budget` defaults to 1,024 tokens and accepts 1 through 8,192. It skips whole passages that do not fit and tries later ones. `--limit` caps the number of distinct passages returned. Use `--json` for the joined `context`, its total `token_count`, and each passage’s `citations`. Hybrid evaluation is planned.
+Each rank contributes `weight / (60 + rank)`, with ranks starting at 1. Both weights default to `1`, which gives ordinary reciprocal rank fusion. Use finite nonnegative weights with at least one positive weight. A zero weight excludes that ranked list from fusion, though hybrid search still checks both indexes. `--explain` shows the weights, contributing ranks, passage token counts, and timings. Hybrid search shows identical text once and retains every citation for it from the eligible candidates. `--budget` defaults to 1,024 tokens and accepts 1 through 8,192. It skips whole passages that do not fit and tries later ones. `--limit` caps the number of distinct passages returned. Use `--json` for the joined `context`, its total `token_count`, and each passage’s `citations`.
 
-## Compare BM25 and vector retrieval
+## Compare BM25, vector, and hybrid retrieval
 
 With the baseline corpora ingested and a matching vector snapshot built, run:
 
@@ -81,7 +81,9 @@ With the baseline corpora ingested and a matching vector snapshot built, run:
 cargo run --locked --features embeddings -- eval --config experiments/baseline.toml
 ```
 
-The development split scores both retrievers against the same labeled byte ranges. Add `--json` for per-question candidates, latency percentiles, and the pinned model, CPU device, and snapshot fingerprint. For vector results, latency includes query embedding and ranking. BM25 latency covers keyword retrieval. Neither includes opening the index or scoring the metrics. `--snapshot PATH` selects a nondefault vector snapshot. Vector runs accept up to 50 candidates per question. The default build without `embeddings` still runs the keyword baseline. Hybrid is reported as unavailable. The bundled labels are drafts, so treat the comparison as exploratory.
+The development split scores all three modes against the same labeled byte ranges. Hybrid is also scored after deduplication and token packing. Add `--budget`, `--bm25-weight`, or `--vector-weight` to test different hybrid settings. Defaults match hybrid search. The report counts evidence spans lost and gained relative to the raw hybrid top results. Alternate citations from a deduplicated passage share its rank.
+
+Use `--json` for per-question candidates, packed token counts, alternate citations, latency percentiles, and snapshot metadata. Vector latency includes query embedding and ranking. Raw hybrid latency also includes keyword retrieval and fusion. Packed hybrid latency additionally includes reading the selected candidate text and packing it. Startup, fingerprint validation, and metric calculation are outside those measurements. `--snapshot PATH` selects a nondefault vector snapshot. `candidate_limit` applies per retriever and is capped at 50 when vector or hybrid is requested. The default build without `embeddings` still runs the keyword baseline and marks the other two modes unavailable. The bundled labels are drafts, so treat the comparison as exploratory.
 
 ## Project docs
 

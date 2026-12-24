@@ -55,10 +55,13 @@ pub(crate) enum Command {
     Eval {
         #[arg(long)]
         config: PathBuf,
-        /// Override the vector snapshot path for a vector evaluation.
+        /// Override the vector snapshot path for vector or hybrid evaluation.
         #[cfg(feature = "embeddings")]
         #[arg(long)]
         snapshot: Option<PathBuf>,
+        #[cfg(feature = "embeddings")]
+        #[command(flatten)]
+        hybrid: HybridOptions,
     },
 }
 
@@ -87,6 +90,15 @@ pub(crate) struct HybridOptions {
 
 #[cfg(feature = "embeddings")]
 impl HybridOptions {
+    pub(crate) fn fusion(&self) -> Result<hrr::WeightedRrf, hrr::InvalidRrfWeights> {
+        hrr::WeightedRrf::new(
+            self.bm25_weight
+                .unwrap_or(1.0),
+            self.vector_weight
+                .unwrap_or(1.0),
+        )
+    }
+
     pub(crate) fn is_set(&self) -> bool {
         self.budget
             .is_some()

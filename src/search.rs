@@ -10,6 +10,8 @@ pub use hybrid::{
     DEFAULT_CONTEXT_BUDGET, HybridError, HybridPassage, HybridSearch, MAX_CONTEXT_BUDGET,
     PackedContext, PackedPassage, PackingError, search_hybrid,
 };
+#[cfg(feature = "embeddings")]
+pub(crate) use hybrid::{HybridRanking, load_context_tokenizer, rank_hybrid};
 pub use keyword::{
     Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, KEYWORD_INDEX_DIR, KeywordDocument,
     KeywordError, KeywordHit, KeywordIndex, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, tokenize_simple,

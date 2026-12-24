@@ -1,5 +1,5 @@
 use super::{
-    EvalConfig, EvalDataset, EvalError, EvalReport, RankedSpan, aggregate_mode_report,
+    EvalConfig, EvalDataset, EvalError, EvalReport, ModeReport, RankedSpan, aggregate_mode_report,
     evaluate_modes, evaluate_questions,
 };
 use crate::search::{
@@ -76,27 +76,58 @@ pub fn run_eval_with_vectors(
         )
         .into());
     }
+    validate_candidate_depth(config)?;
+    let dataset = EvalDataset::load(config, true)?;
+    let (index, metadata) = open_eval_vector(&dataset, snapshot)?;
+    let vector_report = evaluate_vector_questions(config, &dataset, &index, encoder)?;
+
+    Ok(VectorEvalReport {
+        report: evaluate_modes(config, dataset, vec![vector_report], None)?,
+        vector: metadata,
+    })
+}
+
+pub(super) fn validate_candidate_depth(config: &EvalConfig) -> Result<(), EvalError> {
     if config.candidate_limit > DEFAULT_CANDIDATE_LIMIT {
         return Err(EvalError::InvalidInput(format!(
             "vector candidate_limit must be at most {DEFAULT_CANDIDATE_LIMIT}"
-        ))
-        .into());
+        )));
     }
+    Ok(())
+}
 
-    // Bind the vector index to the same evidence and corpus as the BM25 run.
-    let mut dataset = EvalDataset::load(config, true)?;
+pub(super) fn open_eval_vector(
+    dataset: &EvalDataset,
+    snapshot: &Path,
+) -> Result<(VectorIndex, VectorEvalMetadata), VectorEvalError> {
     let fingerprint = dataset
         .vector_digest
-        .take()
+        .as_deref()
         .ok_or(VectorCorpusError::StaleSnapshot)?;
     let index = VectorIndex::open(snapshot).map_err(|source| VectorEvalError::Snapshot {
         path: snapshot.to_owned(),
         source,
     })?;
-    index.verify_fingerprint(&fingerprint)?;
+    index.verify_fingerprint(fingerprint)?;
+    Ok((
+        index,
+        VectorEvalMetadata {
+            model: crate::TOKENIZER_ID,
+            model_revision: crate::TOKENIZER_REVISION,
+            device: "cpu",
+            snapshot_fingerprint: fingerprint.to_owned(),
+        },
+    ))
+}
 
+pub(super) fn evaluate_vector_questions(
+    config: &EvalConfig,
+    dataset: &EvalDataset,
+    index: &VectorIndex,
+    encoder: &mut BgePassageEncoder,
+) -> Result<ModeReport, VectorEvalError> {
     // Time query embedding and ranking together, excluding index startup and scoring.
-    let per_question = evaluate_questions(&dataset, config.result_limit, |question| {
+    let per_question = evaluate_questions(dataset, config.result_limit, |question| {
         let sources: Vec<_> = question
             .sources
             .as_deref()
@@ -149,14 +180,5 @@ pub fn run_eval_with_vectors(
         Ok::<_, VectorEvalError>((candidates, latency_ms))
     })?;
 
-    let vector_report = aggregate_mode_report("vector", per_question);
-    Ok(VectorEvalReport {
-        report: evaluate_modes(config, dataset, Some(vector_report))?,
-        vector: VectorEvalMetadata {
-            model: crate::TOKENIZER_ID,
-            model_revision: crate::TOKENIZER_REVISION,
-            device: "cpu",
-            snapshot_fingerprint: fingerprint,
-        },
-    })
+    Ok(aggregate_mode_report("vector", per_question))
 }

@@ -164,6 +164,7 @@ pub(super) fn run_eval_cmd(
     data_dir_override: Option<&Path>,
     json: bool,
     #[cfg(feature = "embeddings")] snapshot: Option<&Path>,
+    #[cfg(feature = "embeddings")] hybrid: args::HybridOptions,
 ) -> Result<ExitCode, CliExit> {
     let mut config = EvalConfig::from_file(config_path).map_err(|error| {
         if matches!(
@@ -184,6 +185,40 @@ pub(super) fn run_eval_cmd(
         if config
             .modes
             .iter()
+            .any(|mode| mode == "hybrid")
+        {
+            let default_snapshot = config
+                .data_dir
+                .join("vectors");
+            let snapshot = snapshot.unwrap_or(&default_snapshot);
+            let options = hrr::HybridEvalOptions {
+                fusion: hybrid
+                    .fusion()
+                    .map_err(|error| CliExit::invalid(error.into()))?,
+                budget: hybrid
+                    .budget
+                    .map_or(hrr::DEFAULT_CONTEXT_BUDGET, usize::from),
+            };
+            let report =
+                hrr::run_eval_with_hybrid(&config, snapshot, &mut vector::encoder()?, options)
+                    .map_err(|error| match error {
+                        hrr::HybridEvalError::Eval(error) => eval_run_error(error),
+                        hrr::HybridEvalError::Vector(error) => vector_eval_error(error),
+                        error => CliExit::operational(error.into()),
+                    })?;
+            output::write_hybrid_eval_report(&report, json)
+                .context("writing hybrid evaluation report")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        if hybrid.is_set() {
+            return Err(CliExit::invalid(anyhow::anyhow!(
+                "--budget, --bm25-weight, and --vector-weight require hybrid in the evaluation modes"
+            )));
+        }
+
+        if config
+            .modes
+            .iter()
             .any(|mode| mode == "vector")
         {
             let default_snapshot = config
@@ -191,21 +226,14 @@ pub(super) fn run_eval_cmd(
                 .join("vectors");
             let snapshot = snapshot.unwrap_or(&default_snapshot);
             let report = hrr::run_eval_with_vectors(&config, snapshot, &mut vector::encoder()?)
-                .map_err(|error| match error {
-                    hrr::VectorEvalError::Eval(error) => eval_run_error(error),
-                    error @ hrr::VectorEvalError::Query {
-                        source: hrr::EmbeddingError::InputTooLong { .. },
-                        ..
-                    } => CliExit::invalid(error.into()),
-                    error => CliExit::operational(error.into()),
-                })?;
+                .map_err(vector_eval_error)?;
             output::write_vector_eval_report(&report, json)
                 .context("writing vector evaluation report")?;
             return Ok(ExitCode::SUCCESS);
         }
         if snapshot.is_some() {
             return Err(CliExit::invalid(anyhow::anyhow!(
-                "--snapshot requires vector in the evaluation modes"
+                "--snapshot requires vector or hybrid in the evaluation modes"
             )));
         }
     }
@@ -213,6 +241,18 @@ pub(super) fn run_eval_cmd(
     let report = run_eval(&config).map_err(eval_run_error)?;
     output::write_eval_report(&report, json).context("writing evaluation report")?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(feature = "embeddings")]
+fn vector_eval_error(error: hrr::VectorEvalError) -> CliExit {
+    match error {
+        hrr::VectorEvalError::Eval(error) => eval_run_error(error),
+        error @ hrr::VectorEvalError::Query {
+            source: hrr::EmbeddingError::InputTooLong { .. },
+            ..
+        } => CliExit::invalid(error.into()),
+        error => CliExit::operational(error.into()),
+    }
 }
 
 fn eval_run_error(error: EvalError) -> CliExit {

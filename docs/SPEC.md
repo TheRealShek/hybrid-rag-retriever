@@ -205,7 +205,9 @@ Store one question per JSONL record with ID, split, category, origin, tenant, op
 
 For the first keyword-only milestone, mark unavailable modes explicitly and run BM25 without loading ONNX. Once all three methods exist, a comparison requires all three to succeed. Support repeatable runs through `hrr eval --config`. Record the corpus and question set revisions, model, configuration, hardware and per-question results. Vary chunk size, overlap, context, candidate depth and fusion settings independently. Inspect individual regressions alongside aggregate scores.
 
-With the `embeddings` feature enabled, an evaluation that requests `vector` opens a prebuilt CPU snapshot, defaulting to `vectors/` under the data directory. It rejects a stale snapshot and limits vector runs to 50 candidates per question. The comparison shares one SQLite read for evidence, ideal grades, and both index fingerprints. JSON reports the model, device, and vector snapshot fingerprint alongside the existing query-set and corpus metadata. Vector retrieval latency includes query embedding and ranking.
+With the `embeddings` feature enabled, an evaluation that requests `vector` or `hybrid` opens a prebuilt CPU snapshot, defaulting to `vectors/` under the data directory. It rejects a stale snapshot and limits candidate depth to 50 per method per question. The comparison shares one SQLite read for evidence, ideal grades, and both index fingerprints. JSON reports the model, device, and vector snapshot fingerprint alongside the existing query-set and corpus metadata. Vector retrieval latency includes query embedding and ranking.
+
+Hybrid evaluation records the fused list and scores it again after packing with the requested budget and fusion weights. Citations of the same retained text count at one rank. The report counts repeated exact text as duplicate slots in the raw top results and tracks labeled spans lost or gained after packing. Alternate citations can earn coverage, but occupy no extra slots. The baseline uses the development split.
 
 Verify tenant isolation with competing high-ranking passages from another tenant. Search during updates and interrupt ingestion before publication. Check that every result belongs to one complete version and that recovery preserves the last successful version. Test unchanged runs, edits and deletions against the ingestion table above.
 
@@ -249,6 +251,7 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 
 - [x] Fuse rankings with configurable weights, break ties deterministically, and explain each result’s contributing ranks.
 - [x] Deduplicate distinct occurrences of identical text among eligible candidates, enforce the hybrid token budget and explain token counts.
+- [x] Compare BM25, vector and hybrid retrieval on development questions and report evidence lost or gained during hybrid packing.
 - [ ] Compare chunk sizes, overlap, context, candidate depth and fusion settings. Optionally test semantic splitting and rejection thresholds.
 - [ ] **Done** when the frozen configuration passes budget and citation checks and the held-out report compares all three methods before and after packing.
 

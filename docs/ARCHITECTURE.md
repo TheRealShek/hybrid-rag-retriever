@@ -45,7 +45,7 @@ flowchart TD
 
 ## Keyword search and evaluation (Phase 2)
 
-After a committed import, `hrr ingest` compares the BLAKE3 corpus fingerprint stored alongside `keyword-index/` against `corpus.sqlite3` and rebuilds the Tantivy index if stale or missing (serialized with `flock`, built from one read-only SQLite snapshot into a unique staging directory, verified, and exchanged atomically on Linux via `RENAME_EXCHANGE`). `hrr search` performs the same freshness check before applying mandatory tenant and optional source filters. `hrr eval` hashes and parses `questions.jsonl` from a single read, reads evidence validation, the corpus fingerprint, and ideal DCG grades from one short SQLite snapshot before releasing the read transaction, then opens a pinned (`ReloadPolicy::Manual`) Tantivy reader, fingerprint, and directory size together under a shared publication lock (if stale, rebuilding and opening under the exclusive lock and returning `ConcurrentUpdate` if that post-rebuild fingerprint still differs from the SQLite snapshot). A copied data directory that omits `keyword-index.lock` needs a writable parent directory so the lock file can be created. Evaluation also runs vector retrieval with the `embeddings` feature and reports hybrid as unavailable.
+After a committed import, `hrr ingest` compares the BLAKE3 corpus fingerprint stored alongside `keyword-index/` against `corpus.sqlite3` and rebuilds the Tantivy index if stale or missing (serialized with `flock`, built from one read-only SQLite snapshot into a unique staging directory, verified, and exchanged atomically on Linux via `RENAME_EXCHANGE`). `hrr search` performs the same freshness check before applying mandatory tenant and optional source filters. `hrr eval` hashes and parses `questions.jsonl` from a single read, reads evidence validation, the corpus fingerprint, and ideal DCG grades from one short SQLite snapshot before releasing the read transaction, then opens a pinned (`ReloadPolicy::Manual`) Tantivy reader, fingerprint, and directory size together under a shared publication lock (if stale, rebuilding and opening under the exclusive lock and returning `ConcurrentUpdate` if that post-rebuild fingerprint still differs from the SQLite snapshot). A copied data directory that omits `keyword-index.lock` needs a writable parent directory so the lock file can be created. Evaluation also runs vector and hybrid retrieval with the `embeddings` feature.
 
 ```mermaid
 flowchart TD
@@ -93,7 +93,7 @@ flowchart LR
 
 ## Comparing retrieval modes
 
-Evaluation captures the dev questions, evidence grades, and both fingerprints before opening the requested snapshots. The vector fingerprint is bound to the pinned encoder and the same SQLite read used to validate the evidence.
+Evaluation captures the dev questions, evidence grades, and both fingerprints before opening the requested snapshots. The vector fingerprint is bound to the pinned encoder and the same SQLite read used to validate the evidence. Hybrid keeps both indexes pinned. It checks the corpus revision again when resolving fused candidates and releases that read before tokenizing.
 
 ```mermaid
 flowchart LR
@@ -101,7 +101,12 @@ flowchart LR
     Data --> Vector["CPU vector candidates"]
     BM25 --> Metrics["Shared evidence metrics"]
     Vector --> Metrics
-    Metrics --> Report["One report per mode"]
+    BM25 --> Fusion["Hybrid ranking"]
+    Vector --> Fusion
+    Fusion --> Metrics
+    Fusion --> Packing["Pack and retain citation groups"]
+    Packing --> Metrics
+    Metrics --> Report["Raw and packed metrics"]
 ```
 
 ## Weighted hybrid ranking
