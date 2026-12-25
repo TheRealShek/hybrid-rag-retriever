@@ -119,17 +119,24 @@ pub(crate) struct HybridOptions {
     /// Vector weight for hybrid ranking (default 1).
     #[arg(long)]
     pub(crate) vector_weight: Option<f32>,
+    /// RRF rank constant k for hybrid ranking (default 60).
+    #[arg(long)]
+    pub(crate) rrf_k: Option<f64>,
 }
 
 #[cfg(feature = "embeddings")]
 impl HybridOptions {
-    pub(crate) fn fusion(&self) -> Result<hrr::WeightedRrf, hrr::InvalidRrfWeights> {
-        hrr::WeightedRrf::new(
+    pub(crate) fn fusion(&self) -> Result<hrr::WeightedRrf, anyhow::Error> {
+        let fusion = hrr::WeightedRrf::new(
             self.bm25_weight
                 .unwrap_or(1.0),
             self.vector_weight
                 .unwrap_or(1.0),
-        )
+        )?;
+        match self.rrf_k {
+            Some(k) => Ok(fusion.with_rank_constant(k)?),
+            None => Ok(fusion),
+        }
     }
 
     pub(crate) fn is_set(&self) -> bool {
@@ -140,6 +147,9 @@ impl HybridOptions {
                 .is_some()
             || self
                 .vector_weight
+                .is_some()
+            || self
+                .rrf_k
                 .is_some()
     }
 }

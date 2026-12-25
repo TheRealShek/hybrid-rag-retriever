@@ -4,10 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::vector::{
-    VectorEvalMetadata, evaluate_preembedded_vector_questions, open_eval_vector,
-    validate_candidate_depth,
-};
+use super::vector::{VectorEvalMetadata, evaluate_preembedded_vector_questions, open_eval_vector};
 use super::{
     EvalConfig, EvalDataset, EvalError, EvalQuestion, ModeReport, RankedSpan, VectorEvalError,
     VectorEvalReport, aggregate_mode_report, count_duplicate_texts, covered_ranges, evaluate_modes,
@@ -108,7 +105,6 @@ pub fn run_eval_with_hybrid(
         )
         .into());
     }
-    validate_candidate_depth(config)?;
     if !(1..=MAX_CONTEXT_BUDGET).contains(&options.budget) {
         return Err(PackingError::InvalidBudget.into());
     }

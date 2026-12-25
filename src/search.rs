@@ -4,7 +4,7 @@ mod hybrid;
 mod keyword;
 mod vector;
 
-pub use fusion::{FusedHit, InvalidRrfWeights, WeightedRrf};
+pub use fusion::{DEFAULT_RRF_K, FusedHit, InvalidRrfRankConstant, InvalidRrfWeights, WeightedRrf};
 #[cfg(feature = "embeddings")]
 pub use hybrid::{
     DEFAULT_CONTEXT_BUDGET, HybridError, HybridPassage, HybridSearch, MAX_CONTEXT_BUDGET,

@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use crate::ChunkLocation;
 
-const RANK_CONSTANT: f64 = 60.0;
+/// Default reciprocal rank fusion constant (from `docs/SPEC.md`).
+pub const DEFAULT_RRF_K: f64 = 60.0;
 
 /// A chunk in the fused ranking with one-based ranks from the contributing lists.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,11 +19,17 @@ pub struct FusedHit<Text = String> {
 #[error("RRF weights must be finite and nonnegative, with at least one positive weight")]
 pub struct InvalidRrfWeights;
 
-/// Weighted reciprocal rank fusion with a rank constant of 60.
+/// Rank constant must be a positive finite number.
+#[derive(Debug, thiserror::Error)]
+#[error("RRF rank constant must be positive and finite")]
+pub struct InvalidRrfRankConstant;
+
+/// Weighted reciprocal rank fusion with a configurable rank constant (default 60).
 #[derive(Clone, Copy, Debug)]
 pub struct WeightedRrf {
     bm25: f32,
     vector: f32,
+    rank_constant: f64,
 }
 
 impl Default for WeightedRrf {
@@ -30,6 +37,7 @@ impl Default for WeightedRrf {
         Self {
             bm25: 1.0,
             vector: 1.0,
+            rank_constant: DEFAULT_RRF_K,
         }
     }
 }
@@ -49,7 +57,29 @@ impl WeightedRrf {
         {
             return Err(InvalidRrfWeights);
         }
-        Ok(Self { bm25, vector })
+        Ok(Self {
+            bm25,
+            vector,
+            rank_constant: DEFAULT_RRF_K,
+        })
+    }
+
+    /// Override the RRF rank constant `k` (default [`DEFAULT_RRF_K`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `k` is not finite and strictly positive.
+    pub fn with_rank_constant(mut self, k: f64) -> Result<Self, InvalidRrfRankConstant> {
+        if !k.is_finite() || k <= 0.0 {
+            return Err(InvalidRrfRankConstant);
+        }
+        self.rank_constant = k;
+        Ok(self)
+    }
+
+    /// Return the configured RRF rank constant `k`.
+    pub fn rank_constant(self) -> f64 {
+        self.rank_constant
     }
 
     /// Return the weights in BM25, vector order.
@@ -95,7 +125,7 @@ impl WeightedRrf {
             .map(|(location, (bm25_rank, vector_rank))| {
                 let contribution = |weight: f32, rank: Option<usize>| {
                     rank.map_or(0.0, |rank| {
-                        f64::from(weight) / (RANK_CONSTANT + rank as f64)
+                        f64::from(weight) / (self.rank_constant + rank as f64)
                     })
                 };
                 FusedHit {
@@ -194,6 +224,22 @@ mod tests {
             (1.0, f32::INFINITY),
         ] {
             assert!(WeightedRrf::new(bm25, vector).is_err());
+        }
+    }
+
+    #[test]
+    fn rank_constant_changes_scores_and_rejects_nonpositive_or_nonfinite() {
+        let hits = WeightedRrf::default()
+            .with_rank_constant(20.0)
+            .unwrap()
+            .fuse([chunk("a")], [chunk("a")]);
+        assert_eq!(hits[0].score, 2.0 / 21.0);
+        for invalid in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                WeightedRrf::default()
+                    .with_rank_constant(invalid)
+                    .is_err()
+            );
         }
     }
 }

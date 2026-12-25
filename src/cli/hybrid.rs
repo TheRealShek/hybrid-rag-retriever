@@ -25,7 +25,7 @@ pub(crate) fn search(
     validate_query(query)?;
     let fusion = options
         .fusion()
-        .map_err(|error| CliExit::invalid(error.into()))?;
+        .map_err(CliExit::invalid)?;
     let index = open_snapshot(data_dir, vector.snapshot)?;
     let mut encoder = encoder(vector.device)?;
 

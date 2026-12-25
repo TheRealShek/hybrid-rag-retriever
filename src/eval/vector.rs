@@ -3,8 +3,7 @@ use super::{
     aggregate_mode_report, evaluate_modes, evaluate_questions,
 };
 use crate::search::{
-    BgePassageEncoder, DEFAULT_CANDIDATE_LIMIT, EmbeddingError, VectorCorpusError, VectorError,
-    VectorIndex,
+    BgePassageEncoder, EmbeddingError, VectorCorpusError, VectorError, VectorIndex,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -76,7 +75,6 @@ pub fn run_eval_with_vectors(
         )
         .into());
     }
-    validate_candidate_depth(config)?;
     let dataset = EvalDataset::load(config, true)?;
     let (index, fingerprint) = open_eval_vector(&dataset, snapshot)?;
     let vector_report = evaluate_vector_questions(config, &dataset, &index, encoder)?;
@@ -85,15 +83,6 @@ pub fn run_eval_with_vectors(
         report: evaluate_modes(config, dataset, vec![vector_report], None)?,
         vector: VectorEvalMetadata::new(fingerprint, encoder.device()),
     })
-}
-
-pub(super) fn validate_candidate_depth(config: &EvalConfig) -> Result<(), EvalError> {
-    if config.candidate_limit > DEFAULT_CANDIDATE_LIMIT {
-        return Err(EvalError::InvalidInput(format!(
-            "vector candidate_limit must be at most {DEFAULT_CANDIDATE_LIMIT}"
-        )));
-    }
-    Ok(())
 }
 
 impl VectorEvalMetadata {

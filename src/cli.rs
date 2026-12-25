@@ -197,7 +197,7 @@ pub(super) fn run_eval_cmd(
             let options = hrr::HybridEvalOptions {
                 fusion: hybrid
                     .fusion()
-                    .map_err(|error| CliExit::invalid(error.into()))?,
+                    .map_err(CliExit::invalid)?,
                 budget: hybrid
                     .budget
                     .map_or(hrr::DEFAULT_CONTEXT_BUDGET, usize::from),
