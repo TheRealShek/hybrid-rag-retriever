@@ -97,7 +97,7 @@ Use one local data directory per indexing configuration. A small SQLite catalog 
 
 Store vectors as contiguous little-endian 384-element `f32` rows. SQLite maps each occurrence to its vector row and holds the tenant and source IDs. Load the rows and a compact list of eligible row references per tenant and source into memory. Fetch passage text only for selected results. Reject invalid offsets, wrong dimensions, missing references and non-finite values.
 
-The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. The library can also build a fresh snapshot from one SQLite read transaction, embedding stored chunk context and text in bounded CPU batches. The feature-gated CLI builds CPU snapshots with `hrr build-vectors` and searches them with `hrr search --mode vector`. The default snapshot path is `vectors/` under the data directory. Each build requires a fresh destination. The mapping database stores a fingerprint of the vector corpus and encoder, which search verifies in the same SQLite read transaction that loads the cited passages. Vector evaluation verifies the same snapshot fingerprint against the corpus read used for its evidence labels. The published generation and manifest design below remains Phase 5 work.
+The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. The library can also build a fresh snapshot from one SQLite read transaction, embedding stored chunk context and text in bounded batches. The feature-gated CLI builds snapshots with `hrr build-vectors` and searches them with `hrr search --mode vector`. The default snapshot path is `vectors/` under the data directory. Each build requires a fresh destination. The mapping database stores a fingerprint of the vector corpus and encoder, which search verifies in the same SQLite read transaction that loads the cited passages. Vector evaluation verifies the same snapshot fingerprint against the corpus read used for its evidence labels. The published generation and manifest design below remains Phase 5 work.
 
 ### Publishing an update
 
@@ -130,15 +130,15 @@ Implement a small reference BM25 scorer to learn how term frequency, document fr
 
 ## Local inference
 
-The optional `embeddings` library feature verifies the bundled tokenizer and the ONNX artifact by BLAKE3, then encodes passage batches and individual queries on CPU. See the [CPU reference check](../README.md#check-the-cpu-embedding) for artifact setup and the reference test.
+The optional `embeddings` library feature verifies the bundled tokenizer and the ONNX artifact by BLAKE3, then encodes passage batches and individual queries on CPU or CUDA. See the [CPU reference check](../README.md#check-the-cpu-embedding) and [CUDA setup](../README.md#try-cuda-inference) for artifact setup and the reference tests.
 
 Use ONNX Runtime directly through Rust’s `ort` crate. Handle tokenization, batching, tensor inputs, pooling when the model requires it and normalization in the embedding pipeline.
 
-CPU inference must work without CUDA. Support optional CUDA inference for both ingestion and queries. Expose `cpu`, `cuda` and `auto` device choices and report the device actually used. Keep exact vector search on the CPU initially.
+The CLI accepts `--device cpu|cuda|auto` on `build-vectors`, vector or hybrid search, and eval when it requests vector or hybrid retrieval. CPU inference works without CUDA. Exact vector scoring runs on CPU. The device setting does not affect snapshot compatibility.
 
 Pin the local ONNX artifact, tokenizer and [BGE-small-en-v1.5 model revision](https://huggingface.co/BAAI/bge-small-en-v1.5) by digest. Use the model card’s English retrieval instruction on queries only, including its trailing space, `Represent this sentence for searching relevant passages: `. Reject queries exceeding 512 tokens including instruction and special tokens. Use the export’s declared input names and types, attention masks and batch padding. Select the first token of the last hidden state, then L2-normalize once. Reject an unexpected output shape, zero norm or non-finite output. Verify against fixed reference texts and vectors before indexing.
 
-Default to CPU. For CUDA, check [runtime compatibility](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html), enable [registration errors](https://docs.rs/ort/latest/ort/ep/struct.ExecutionProviderDispatch.html#method.error_on_failure) and verify GPU execution with a profiled warm-up. Report actual placement, including mixed execution. Explicit `cuda` fails if acceleration is unavailable. In `auto`, warn and retry on CPU if CUDA is unavailable. Start ingestion at batch size 16. On GPU memory exhaustion halve the failed batch down to one, then fall back only in `auto`. Fail other inference errors without publishing. Never label a fallback run as a GPU benchmark.
+Default to CPU. For CUDA, check [runtime compatibility](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html), enable [registration errors](https://docs.rs/ort/latest/ort/ep/struct.ExecutionProviderDispatch.html#method.error_on_failure) and verify GPU execution with a profiled warm-up. Report actual placement, including mixed execution. Explicit `cuda` fails if acceleration is unavailable. In `auto`, warn and retry on CPU if CUDA is unavailable. Vector builds default to batches of 16 and accept `--batch-size` from 1 to 64. On GPU memory exhaustion halve the failed batch down to one, then fall back only in `auto`. Fail other inference errors without publishing. Never label a fallback run as a GPU benchmark.
 
 Benchmark on the development machine with an i7-12650H, 16 GB RAM and an RTX 3060 Laptop GPU with 6 GB VRAM. Verify runtime compatibility before testing CUDA. Compare cold starts, warm single-query latency, ingestion throughput, peak RAM and VRAM, numerical differences and retrieval quality. Try batches of 1, 8, 16, 32 and 64 where memory permits.
 
@@ -147,7 +147,8 @@ Benchmark on the development machine with an i7-12650H, 16 GB RAM and an RTX 306
 Use one Rust package. Keep shared behavior and typed errors in the library, CLI and HTTP adapters in focused modules and startup in a thin binary. Apply the `rust-conventions` skill throughout. These are planned commands.
 
 ```sh
-hrr ingest ./book/src --tenant rust --source book --device cpu
+hrr ingest ./book/src --tenant rust --source book
+hrr build-vectors --device cpu
 hrr sync ./book/src --tenant rust --source book
 hrr search "Why did my value move?" --tenant rust --source book --mode hybrid --limit 5 --budget 1024 --explain
 hrr eval --config experiments/baseline.toml
@@ -205,7 +206,7 @@ Store one question per JSONL record with ID, split, category, origin, tenant, op
 
 For the first keyword-only milestone, mark unavailable modes explicitly and run BM25 without loading ONNX. Once all three methods exist, a comparison requires all three to succeed. Support repeatable runs through `hrr eval --config`. Record the corpus and question set revisions, model, configuration, hardware and per-question results. Vary chunk size, overlap, context, candidate depth and fusion settings independently. Inspect individual regressions alongside aggregate scores.
 
-With the `embeddings` feature enabled, an evaluation that requests `vector` or `hybrid` opens a prebuilt CPU snapshot, defaulting to `vectors/` under the data directory. It rejects a stale snapshot and limits candidate depth to 50 per method per question. The comparison shares one SQLite read for evidence, ideal grades, and both index fingerprints. JSON reports the model, device, and vector snapshot fingerprint alongside the existing query-set and corpus metadata. Vector retrieval latency includes query embedding and ranking.
+With the `embeddings` feature enabled, an evaluation that requests `vector` or `hybrid` opens a prebuilt vector snapshot, defaulting to `vectors/` under the data directory. It rejects a stale snapshot and limits candidate depth to 50 per method per question. The comparison shares one SQLite read for evidence, ideal grades, and both index fingerprints. JSON reports the model, device, and vector snapshot fingerprint alongside the existing query-set and corpus metadata. Vector retrieval latency includes query embedding and ranking.
 
 Hybrid evaluation records the fused list and scores it again after packing with the requested budget and fusion weights. Citations of the same retained text count at one rank. The report counts repeated exact text as duplicate slots in the raw top results and tracks labeled spans lost or gained after packing. Alternate citations can earn coverage, but occupy no extra slots. The baseline uses the development split.
 
@@ -240,9 +241,9 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 
 - [x] Run one passage through pinned BGE on CPU and compare its normalized vector with a PyTorch reference.
 - [x] Verify padded passage batches and instructed queries against PyTorch on CPU.
-- [ ] Add optional CUDA inference and test device fallback.
+- [x] Add optional CUDA inference and test device fallback.
 - [x] Persist supplied vectors and run scoped exact search in the library.
-- [x] Build a fresh vector snapshot from ingested chunks in bounded CPU batches.
+- [x] Build a fresh vector snapshot from ingested chunks in bounded batches.
 - [x] Connect vector retrieval to CLI search with explicit snapshot builds and stale-snapshot rejection.
 - [x] Compare vector retrieval with BM25 on the same development questions.
 - [ ] **Done** when embeddings match reference vectors within tolerance, neighbors match a full sort and benchmarks identify the hardware actually used.

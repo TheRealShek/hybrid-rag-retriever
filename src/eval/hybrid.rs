@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::vector::{evaluate_vector_questions, open_eval_vector, validate_candidate_depth};
+use super::vector::{
+    VectorEvalMetadata, evaluate_vector_questions, open_eval_vector, validate_candidate_depth,
+};
 use super::{
     EvalConfig, EvalDataset, EvalError, EvalQuestion, ModeReport, RankedSpan, VectorEvalError,
     VectorEvalReport, aggregate_mode_report, covered_ranges, evaluate_modes, is_source_allowed,
@@ -112,7 +114,7 @@ pub fn run_eval_with_hybrid(
 
     let dataset = EvalDataset::load(config, true)?;
     let keyword = open_bm25_snapshot(&config.data_dir, &dataset.corpus_digest)?;
-    let (vector, metadata) = open_eval_vector(&dataset, snapshot)?;
+    let (vector, fingerprint) = open_eval_vector(&dataset, snapshot)?;
 
     // Keep inference outside SQLite transactions. Resolve every ranking against
     // one verified corpus read, then pack and score after releasing that read.
@@ -155,7 +157,7 @@ pub fn run_eval_with_hybrid(
         })?;
         rankings.push((hits, started.elapsed()));
     }
-    let resolved = resolve_rankings(config, &dataset, &metadata.snapshot_fingerprint, rankings)?;
+    let resolved = resolve_rankings(config, &dataset, &fingerprint, rankings)?;
     let (raw, hybrid) = evaluate_packing(config, &dataset, &resolved, options)?;
 
     let mut reports = vec![raw];
@@ -171,7 +173,7 @@ pub fn run_eval_with_hybrid(
     Ok(HybridEvalReport {
         retrieval: VectorEvalReport {
             report: evaluate_modes(config, dataset, reports, Some(keyword))?,
-            vector: metadata,
+            vector: VectorEvalMetadata::new(fingerprint, encoder.device()),
         },
         hybrid,
     })

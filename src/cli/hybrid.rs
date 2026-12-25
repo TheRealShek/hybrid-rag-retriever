@@ -1,5 +1,5 @@
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -9,13 +9,13 @@ use hrr::{
     KeywordError, PackedContext, search_hybrid,
 };
 
-use super::args::HybridOptions;
+use super::args::{HybridOptions, VectorOptions};
 use super::vector::{SearchOutput, embed_query, encoder, open_snapshot};
 use super::{CliExit, validate_query};
 
 pub(crate) fn search(
     data_dir: &Path,
-    snapshot: Option<PathBuf>,
+    vector: VectorOptions,
     query: &str,
     scope: (&str, &[String]),
     options: HybridOptions,
@@ -26,8 +26,8 @@ pub(crate) fn search(
     let fusion = options
         .fusion()
         .map_err(|error| CliExit::invalid(error.into()))?;
-    let index = open_snapshot(data_dir, snapshot)?;
-    let mut encoder = encoder()?;
+    let index = open_snapshot(data_dir, vector.snapshot)?;
+    let mut encoder = encoder(vector.device)?;
 
     let started = Instant::now();
     let query_vector = embed_query(&mut encoder, query)?;
@@ -63,6 +63,7 @@ pub(crate) fn search(
         budget,
         format,
         embedding_time,
+        encoder.device(),
         fusion.weights(),
     )
     .context("writing hybrid search results")?;
@@ -75,6 +76,7 @@ fn write_results(
     budget: usize,
     format: SearchOutput,
     embedding_time: Duration,
+    device: &str,
     weights: (f32, f32),
 ) -> io::Result<()> {
     let mut output = io::stdout().lock();
@@ -105,6 +107,7 @@ fn write_results(
         let payload = if format.explain {
             serde_json::json!({
                 "results": items,
+                "device": device,
                 "context": packed.context,
                 "token_count": packed.token_count,
                 "budget": budget,
@@ -116,7 +119,7 @@ fn write_results(
                 "fusion_ms": ms(results.fusion_time),
             })
         } else {
-            serde_json::json!({"results": items, "context": packed.context, "token_count": packed.token_count})
+            serde_json::json!({"results": items, "device": device, "context": packed.context, "token_count": packed.token_count})
         };
         serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
         writeln!(output)?;
@@ -180,6 +183,7 @@ fn write_results(
         writeln!(output, "{}\n", passage.text)?;
     }
 
+    writeln!(output, "Embedding device: {device}")?;
     writeln!(output, "Context tokens: {} / {budget}", packed.token_count)?;
     if format.explain {
         writeln!(

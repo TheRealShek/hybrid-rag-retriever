@@ -36,6 +36,8 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **L2 normalization** scales a vector to length one, so the dot product between two normalized vectors equals their cosine similarity.
 
+**Execution provider** is the ONNX Runtime backend that runs a model operation. A CUDA session can run some operations on CPU. A profiled warm-up records the provider used by each executed kernel.
+
 **Padding** fills unused token slots so passages of different lengths can share a batch. The attention mask tells the model which slots to ignore.
 
 **Retrieval instruction** is the text prefix BGE expects on queries so it can encode them for passage retrieval.

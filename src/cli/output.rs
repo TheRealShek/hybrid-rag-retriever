@@ -52,6 +52,14 @@ pub(super) fn write_hybrid_eval_report(
         .report;
     let hybrid = &report.hybrid;
     write_eval_text(&mut output, eval)?;
+    let vector = &report
+        .retrieval
+        .vector;
+    writeln!(
+        output,
+        "  Vector model={} device={}",
+        vector.model, vector.device
+    )?;
     writeln!(
         output,
         "\nHybrid packing budget={} bm25_weight={} vector_weight={}",

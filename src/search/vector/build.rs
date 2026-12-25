@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 use super::embedding::MODEL_BLAKE3;
@@ -7,7 +8,7 @@ use super::{
 };
 use crate::{DEFAULT_TOKENIZER_BLAKE3, corpus, ingest::assemble_index_text};
 
-const BATCH_SIZE: usize = 16;
+const BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 /// Errors from building a vector snapshot from an ingested corpus.
 #[derive(Debug, thiserror::Error)]
@@ -29,7 +30,7 @@ impl From<rusqlite::Error> for VectorBuildError {
 impl VectorIndex {
     /// Build a fresh vector snapshot from one read snapshot of the ingested corpus.
     ///
-    /// Embeds passages with their stored context in bounded CPU batches. The
+    /// Embeds passages with their stored context in bounded batches. The
     /// caller supplies a new output directory and can reopen it with [Self::open].
     /// Build while ingestion is idle because the read transaction spans inference.
     /// Resolve hits against the same corpus revision used for the build.
@@ -43,11 +44,26 @@ impl VectorIndex {
         directory: &Path,
         encoder: &mut BgePassageEncoder,
     ) -> Result<(), VectorBuildError> {
+        Self::build_from_sqlite_with_batch_size(data_dir, directory, encoder, BATCH_SIZE)
+    }
+
+    /// Build a fresh snapshot with a caller-selected maximum passage batch size.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [Self::build_from_sqlite].
+    pub fn build_from_sqlite_with_batch_size(
+        data_dir: &Path,
+        directory: &Path,
+        encoder: &mut BgePassageEncoder,
+        batch_size: NonZeroUsize,
+    ) -> Result<(), VectorBuildError> {
+        let batch_size = batch_size.get();
         Self::create_snapshot(directory, |write| {
             let mut connection = corpus::open_for_read(data_dir)?;
             let transaction = connection.transaction()?;
             let fingerprint = Self::fingerprint_corpus(&transaction)?;
-            let mut batch = Vec::with_capacity(BATCH_SIZE);
+            let mut batch = Vec::with_capacity(batch_size);
 
             corpus::visit_chunks(&transaction, |chunk| {
                 let text = assemble_index_text(
@@ -75,7 +91,7 @@ impl VectorIndex {
                     },
                     text,
                 ));
-                if batch.len() == BATCH_SIZE {
+                if batch.len() == batch_size {
                     write_batch(encoder, &mut batch, write)?;
                 }
                 Ok::<_, VectorBuildError>(())

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::path::PathBuf;
 
-use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, EmbeddingError};
+use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, EmbeddingDevice, EmbeddingError};
 
 #[test]
 fn rejects_a_model_with_the_wrong_digest_before_loading_the_runtime() {
@@ -17,10 +17,49 @@ fn rejects_a_model_with_the_wrong_digest_before_loading_the_runtime() {
 #[test]
 #[ignore = "requires the pinned BGE model and ONNX Runtime CPU library"]
 fn cpu_embeddings_match_pytorch() {
-    let model_path = PathBuf::from(std::env::var_os("HRR_BGE_MODEL").expect("set HRR_BGE_MODEL"));
-    let mut encoder =
-        BgePassageEncoder::new(&model_path, Path::new(DEFAULT_TOKENIZER_PATH)).unwrap();
+    let mut encoder = encoder(EmbeddingDevice::Cpu).unwrap();
+    assert_eq!(encoder.device(), "cpu");
+    check_embeddings(&mut encoder);
+}
 
+#[test]
+#[ignore = "requires the pinned BGE model, CUDA-enabled ONNX Runtime, and a GPU"]
+fn cuda_embeddings_match_pytorch() {
+    let mut encoder = encoder(EmbeddingDevice::Cuda).unwrap();
+    assert!(matches!(encoder.device(), "cuda" | "cuda+cpu"));
+    check_embeddings(&mut encoder);
+}
+
+#[test]
+#[ignore = "requires the pinned BGE model and a CPU-only ONNX Runtime"]
+fn auto_falls_back_when_cuda_is_unavailable() {
+    assert!(matches!(
+        encoder(EmbeddingDevice::Cuda),
+        Err(EmbeddingError::CudaUnavailable(_))
+    ));
+
+    let mut encoder = encoder(EmbeddingDevice::Auto).unwrap();
+    assert_eq!(encoder.device(), "cpu");
+    assert!(
+        encoder
+            .take_fallback_warning()
+            .unwrap()
+            .contains("using CPU")
+    );
+    assert!(
+        encoder
+            .take_fallback_warning()
+            .is_none()
+    );
+    check_embeddings(&mut encoder);
+}
+
+fn encoder(device: EmbeddingDevice) -> Result<BgePassageEncoder, EmbeddingError> {
+    let model_path = PathBuf::from(std::env::var_os("HRR_BGE_MODEL").expect("set HRR_BGE_MODEL"));
+    BgePassageEncoder::with_device(&model_path, Path::new(DEFAULT_TOKENIZER_PATH), device)
+}
+
+fn check_embeddings(encoder: &mut BgePassageEncoder) {
     let short_passage = "Tokio tasks run concurrently.";
     let long_passage = "Use a channel to send messages between tasks.";
     let short_reference = include_str!("fixtures/bge-passage-pytorch.json");
@@ -90,6 +129,6 @@ fn assert_matches_pytorch(label: &str, actual: &[f32], reference: &str) {
         .map(|(&actual, &expected)| f64::from(actual) * f64::from(expected))
         .sum();
     let cosine = dot / (actual_norm * norm(&expected));
-    eprintln!("{label} CPU / PyTorch cosine agreement: {cosine:.9}");
+    eprintln!("{label} PyTorch cosine agreement: {cosine:.9}");
     assert!(cosine >= 0.999, "{label} cosine agreement: {cosine}");
 }

@@ -78,12 +78,12 @@ pub fn run_eval_with_vectors(
     }
     validate_candidate_depth(config)?;
     let dataset = EvalDataset::load(config, true)?;
-    let (index, metadata) = open_eval_vector(&dataset, snapshot)?;
+    let (index, fingerprint) = open_eval_vector(&dataset, snapshot)?;
     let vector_report = evaluate_vector_questions(config, &dataset, &index, encoder)?;
 
     Ok(VectorEvalReport {
         report: evaluate_modes(config, dataset, vec![vector_report], None)?,
-        vector: metadata,
+        vector: VectorEvalMetadata::new(fingerprint, encoder.device()),
     })
 }
 
@@ -96,10 +96,21 @@ pub(super) fn validate_candidate_depth(config: &EvalConfig) -> Result<(), EvalEr
     Ok(())
 }
 
+impl VectorEvalMetadata {
+    pub(super) fn new(snapshot_fingerprint: String, device: &'static str) -> Self {
+        Self {
+            model: crate::TOKENIZER_ID,
+            model_revision: crate::TOKENIZER_REVISION,
+            device,
+            snapshot_fingerprint,
+        }
+    }
+}
+
 pub(super) fn open_eval_vector(
     dataset: &EvalDataset,
     snapshot: &Path,
-) -> Result<(VectorIndex, VectorEvalMetadata), VectorEvalError> {
+) -> Result<(VectorIndex, String), VectorEvalError> {
     let fingerprint = dataset
         .vector_digest
         .as_deref()
@@ -109,15 +120,7 @@ pub(super) fn open_eval_vector(
         source,
     })?;
     index.verify_fingerprint(fingerprint)?;
-    Ok((
-        index,
-        VectorEvalMetadata {
-            model: crate::TOKENIZER_ID,
-            model_revision: crate::TOKENIZER_REVISION,
-            device: "cpu",
-            snapshot_fingerprint: fingerprint.to_owned(),
-        },
-    ))
+    Ok((index, fingerprint.to_owned()))
 }
 
 pub(super) fn evaluate_vector_questions(

@@ -6,7 +6,7 @@ mod embedding;
 #[cfg(feature = "embeddings")]
 pub use build::{VectorBuildError, VectorCorpusError};
 #[cfg(feature = "embeddings")]
-pub use embedding::{BgePassageEncoder, EmbeddingError};
+pub use embedding::{BgePassageEncoder, EmbeddingDevice, EmbeddingError};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};

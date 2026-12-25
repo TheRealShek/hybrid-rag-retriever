@@ -6,7 +6,7 @@ See the [specification](SPEC.md) for the full implementation plan.
 
 - [CLI startup](../src/main.rs) parses [arguments](../src/cli/args.rs), dispatches to [command handlers](../src/cli.rs) and returns the exit status. The handlers use the library and format [text or JSON output](../src/cli/output.rs).
 - [Ingestion](../src/ingest.rs) owns [discovery](../src/ingest/discovery.rs), [parsing](../src/ingest/parsing.rs) and [chunking](../src/ingest/chunking.rs). It passes chunks to the [corpus](../src/corpus.rs), which owns the SQLite schema and original text. [Corpus reads](../src/corpus/read.rs) expose one chunk identity for looking up text by tenant, source, document revision and byte range.
-- [Search](../src/search.rs) groups [keyword retrieval](../src/search/keyword.rs) with its [reference BM25 scorer](../src/search/keyword/bm25.rs), and [vector retrieval](../src/search/vector.rs) with its optional [BGE encoder](../src/search/vector/embedding.rs). Both methods share result ordering and can use the same corpus lookup. The CLI defaults to keyword search and offers CPU vector search and weighted hybrid ranking with the `embeddings` feature.
+- [Search](../src/search.rs) groups [keyword retrieval](../src/search/keyword.rs) with its [reference BM25 scorer](../src/search/keyword/bm25.rs), and [vector retrieval](../src/search/vector.rs) with its optional [BGE encoder](../src/search/vector/embedding.rs). Both methods share result ordering and can use the same corpus lookup. The CLI defaults to keyword search and offers exact vector search and weighted hybrid ranking with the `embeddings` feature.
 
 ## Phase 1 SQLite import
 
@@ -59,9 +59,9 @@ flowchart TD
     Score --> Eval["Score Recall@5, Hit@5, MRR, nDCG@5 vs pinned SQLite grades"]
 ```
 
-## CPU passage and query embeddings (Phase 3)
+## Passage and query embeddings (Phase 3)
 
-The optional `embeddings` feature exposes a library encoder that loads the pinned BGE tokenizer and ONNX artifact into a CPU session. Passage batches are padded to their longest sequence and return vectors in input order. The query path prepends BGE’s retrieval instruction before tokenization and length validation. Ingestion follows the Phase 1 and 2 paths above. Vector snapshots are built explicitly.
+The optional `embeddings` feature exposes a library encoder that loads the pinned BGE tokenizer and ONNX artifact into an ONNX Runtime session. CPU is the default. CUDA modes profile a synthetic warm-up and report whether kernels ran on CUDA alone or on both providers. A CUDA allocation failure during inference halves the batch and retries in order. In `auto`, an unavailable provider or an allocation failure at batch size one switches the encoder to CPU. Passage batches are padded to their longest sequence and return vectors in input order. The query path prepends BGE’s retrieval instruction before tokenization and length validation. Ingestion follows the Phase 1 and 2 paths above. Vector snapshots are built explicitly.
 
 ```mermaid
 flowchart TD
@@ -75,9 +75,18 @@ flowchart TD
     CLS --> Vector["L2-normalize each 384-element vector"]
 ```
 
+```mermaid
+flowchart LR
+    Device["Device choice"] -->|"cpu"| CPU["CPU session"]
+    Device -->|"cuda or auto"| Warmup["Profile a synthetic warm-up"]
+    Warmup -->|"CUDA kernels observed"| GPU["CUDA session"]
+    Warmup -->|"Unavailable in auto"| CPU
+    GPU -->|"Memory exhausted at batch size one in auto"| CPU
+```
+
 ## Exact vector search (Phase 3)
 
-The library stores a supplied set of chunk embeddings in a fresh directory as fixed-width rows in `vectors.f32`, with occurrence-to-row mappings in `vector-map.sqlite3`. It reopens both files and validates the rows and references. The loaded index groups references by tenant and source. A search scans only eligible references, scores each by dot product, and retains up to 50 candidates. The CPU builder streams ingested chunks from a single SQLite read transaction, embeds context and passage text in batches, and writes them to a fresh snapshot. The CLI builds into a fresh directory and opens that snapshot for vector search. The snapshot stores a fingerprint of the corpus and encoder in the mapping database. The CLI checks it against the live corpus and pinned encoder in the same read transaction that resolves result passages.
+The library stores a supplied set of chunk embeddings in a fresh directory as fixed-width rows in `vectors.f32`, with occurrence-to-row mappings in `vector-map.sqlite3`. It reopens both files and validates the rows and references. The loaded index groups references by tenant and source. A search scans only eligible references, scores each by dot product, and retains up to 50 candidates. The snapshot builder streams ingested chunks from a single SQLite read transaction, embeds context and passage text in batches, and writes them to a fresh snapshot. The CLI builds into a fresh directory and opens that snapshot for vector search. The snapshot stores a fingerprint of the corpus and encoder in the mapping database. The CLI checks it against the live corpus and pinned encoder in the same read transaction that resolves result passages.
 
 ```mermaid
 flowchart LR
@@ -98,7 +107,7 @@ Evaluation captures the dev questions, evidence grades, and both fingerprints be
 ```mermaid
 flowchart LR
     Data["Questions and corpus snapshot"] --> BM25["BM25 candidates"]
-    Data --> Vector["CPU vector candidates"]
+    Data --> Vector["Embed query and score vectors on CPU"]
     BM25 --> Metrics["Shared evidence metrics"]
     Vector --> Metrics
     BM25 --> Fusion["Hybrid ranking"]

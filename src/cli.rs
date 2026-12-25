@@ -163,7 +163,7 @@ pub(super) fn run_eval_cmd(
     config_path: &Path,
     data_dir_override: Option<&Path>,
     json: bool,
-    #[cfg(feature = "embeddings")] snapshot: Option<&Path>,
+    #[cfg(feature = "embeddings")] vector: args::VectorOptions,
     #[cfg(feature = "embeddings")] hybrid: args::HybridOptions,
 ) -> Result<ExitCode, CliExit> {
     let mut config = EvalConfig::from_file(config_path).map_err(|error| {
@@ -190,7 +190,10 @@ pub(super) fn run_eval_cmd(
             let default_snapshot = config
                 .data_dir
                 .join("vectors");
-            let snapshot = snapshot.unwrap_or(&default_snapshot);
+            let snapshot = vector
+                .snapshot
+                .as_deref()
+                .unwrap_or(&default_snapshot);
             let options = hrr::HybridEvalOptions {
                 fusion: hybrid
                     .fusion()
@@ -199,13 +202,14 @@ pub(super) fn run_eval_cmd(
                     .budget
                     .map_or(hrr::DEFAULT_CONTEXT_BUDGET, usize::from),
             };
-            let report =
-                hrr::run_eval_with_hybrid(&config, snapshot, &mut vector::encoder()?, options)
-                    .map_err(|error| match error {
-                        hrr::HybridEvalError::Eval(error) => eval_run_error(error),
-                        hrr::HybridEvalError::Vector(error) => vector_eval_error(error),
-                        error => CliExit::operational(error.into()),
-                    })?;
+            let mut encoder = vector::encoder(vector.device)?;
+            let report = hrr::run_eval_with_hybrid(&config, snapshot, &mut encoder, options);
+            vector::warn_fallback(&mut encoder);
+            let report = report.map_err(|error| match error {
+                hrr::HybridEvalError::Eval(error) => eval_run_error(error),
+                hrr::HybridEvalError::Vector(error) => vector_eval_error(error),
+                error => CliExit::operational(error.into()),
+            })?;
             output::write_hybrid_eval_report(&report, json)
                 .context("writing hybrid evaluation report")?;
             return Ok(ExitCode::SUCCESS);
@@ -224,16 +228,27 @@ pub(super) fn run_eval_cmd(
             let default_snapshot = config
                 .data_dir
                 .join("vectors");
-            let snapshot = snapshot.unwrap_or(&default_snapshot);
-            let report = hrr::run_eval_with_vectors(&config, snapshot, &mut vector::encoder()?)
-                .map_err(vector_eval_error)?;
+            let snapshot = vector
+                .snapshot
+                .as_deref()
+                .unwrap_or(&default_snapshot);
+            let mut encoder = vector::encoder(vector.device)?;
+            let report = hrr::run_eval_with_vectors(&config, snapshot, &mut encoder);
+            vector::warn_fallback(&mut encoder);
+            let report = report.map_err(vector_eval_error)?;
             output::write_vector_eval_report(&report, json)
                 .context("writing vector evaluation report")?;
             return Ok(ExitCode::SUCCESS);
         }
-        if snapshot.is_some() {
+        if vector
+            .snapshot
+            .is_some()
+            || vector
+                .device
+                .is_some()
+        {
             return Err(CliExit::invalid(anyhow::anyhow!(
-                "--snapshot requires vector or hybrid in the evaluation modes"
+                "--snapshot and --device require vector or hybrid in the evaluation modes"
             )));
         }
     }

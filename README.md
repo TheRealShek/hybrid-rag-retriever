@@ -44,7 +44,7 @@ With the same model and runtime, run the corpus-to-vector integration test:
 cargo test --locked --features embeddings --test vector builds_vector_snapshot_from_ingested_chunks -- --ignored
 ```
 
-The test ingests a small corpus, builds and reopens a vector snapshot, and resolves the highest-ranked hit to its original passage. Library callers can use `VectorIndex::build_from_sqlite` with an initialized CPU encoder and a fresh destination directory. Build while ingestion is idle and resolve hits against the corpus revision used for the build.
+The test ingests a small corpus, builds and reopens a vector snapshot, and resolves the highest-ranked hit to its original passage. Library callers can use `VectorIndex::build_from_sqlite` with an initialized BGE encoder and a fresh destination directory. Build while ingestion is idle and resolve hits against the corpus revision used for the build.
 
 ## Build and search a vector snapshot
 
@@ -55,13 +55,28 @@ cargo run --locked --features embeddings -- build-vectors
 cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode vector --limit 5 --explain
 ```
 
-The build embeds the entire corpus on CPU and defaults to `.hrr/vectors/` (under the selected `--data-dir`). It writes `vectors.f32` and `vector-map.sqlite3`. The destination must be fresh. After a corpus change, use a new directory with `--snapshot PATH` on both commands. Vector search rejects stale snapshots. Plain-text `--explain` separates citations from passages with blank lines and shows query embedding and ranking times in a separate section, and `--json` includes scores, text, and citation fields. BM25 remains the default search mode.
+The build embeds the entire corpus and defaults to `.hrr/vectors/` (under the selected `--data-dir`). It writes `vectors.f32` and `vector-map.sqlite3`. The destination must be fresh. After a corpus change, use a new directory with `--snapshot PATH` on both commands. Vector search rejects stale snapshots. Plain-text `--explain` separates citations from passages with blank lines and shows query embedding and ranking times in a separate section, and `--json` includes scores, text, and citation fields. BM25 remains the default search mode.
 
 Inspect the chunk-to-row mapping from a default build:
 
 ```sh
 sqlite3 -readonly -header -column .hrr/vectors/vector-map.sqlite3 'SELECT tenant_id, source_id, relative_path, start_byte, end_byte, vector_row FROM occurrences ORDER BY vector_row LIMIT 5;'
 ```
+
+## Try CUDA inference
+
+The default `--device cpu` works with the CPU shared library. For CUDA, point `ORT_DYLIB_PATH` at a CUDA-enabled ONNX Runtime shared library that supports API 24. Its provider libraries must be available alongside it, with matching CUDA and cuDNN libraries visible to the dynamic loader. Check the [CUDA provider compatibility table](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#requirements) for your runtime build.
+
+```sh
+cargo run --release --locked --features embeddings -- build-vectors --device cuda --batch-size 16 --snapshot .hrr/vectors-cuda
+cargo run --release --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --device auto --snapshot .hrr/vectors-cuda --explain
+cargo run --release --locked --features embeddings -- eval --config experiments/baseline.toml --device cuda --snapshot .hrr/vectors-cuda --json
+cargo test --locked --features embeddings --test embedding cuda_embeddings_match_pytorch -- --ignored --nocapture
+```
+
+`cuda` requires the warm-up to execute CUDA kernels. `auto` warns and uses CPU if CUDA is unavailable. On CUDA memory exhaustion, batches are halved down to one. Only `auto` may switch to CPU at that point. Use the CPU-only runtime to exercise the `auto_falls_back_when_cuda_is_unavailable` integration test.
+
+Build, search and eval report the embedding device. `cuda+cpu` means ONNX ran kernels on both providers. `cuda+cpu-fallback` means some embeddings completed on CUDA before the encoder switched to CPU. Search and eval timing fields exclude encoder startup and the CUDA warm-up. Exact vector scoring runs on CPU with all device choices, and CPU and CUDA use the same snapshot format.
 
 ## Try weighted hybrid ranking
 

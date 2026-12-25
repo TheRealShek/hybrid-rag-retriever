@@ -30,18 +30,25 @@ fn main() -> ExitCode {
             sources,
             mode: SearchMode::Bm25,
             #[cfg(feature = "embeddings")]
-            snapshot,
+            vector,
             #[cfg(feature = "embeddings")]
             hybrid,
             limit,
             explain,
         } => {
             #[cfg(feature = "embeddings")]
-            if snapshot.is_some() || hybrid.is_set() {
+            if vector
+                .snapshot
+                .is_some()
+                || vector
+                    .device
+                    .is_some()
+                || hybrid.is_set()
+            {
                 Cli::command()
                     .error(
                         clap::error::ErrorKind::ArgumentConflict,
-                        "BM25 mode does not accept --snapshot, --budget, or hybrid weights",
+                        "BM25 mode does not accept --snapshot, --device, --budget, or hybrid weights",
                     )
                     .exit();
             }
@@ -50,14 +57,16 @@ fn main() -> ExitCode {
             )
         }
         #[cfg(feature = "embeddings")]
-        Command::BuildVectors { snapshot } => cli::vector::build(data_dir, snapshot, cli.json),
+        Command::BuildVectors { vector, batch_size } => {
+            cli::vector::build(data_dir, vector, batch_size, cli.json)
+        }
         #[cfg(feature = "embeddings")]
         Command::Search {
             query,
             tenant,
             sources,
             mode: SearchMode::Vector,
-            snapshot,
+            vector,
             hybrid,
             limit,
             explain,
@@ -72,7 +81,7 @@ fn main() -> ExitCode {
             }
             cli::vector::search(
                 data_dir,
-                snapshot,
+                vector,
                 &query,
                 &tenant,
                 &sources,
@@ -89,13 +98,13 @@ fn main() -> ExitCode {
             tenant,
             sources,
             mode: SearchMode::Hybrid,
-            snapshot,
+            vector,
             hybrid,
             limit,
             explain,
         } => cli::hybrid::search(
             data_dir,
-            snapshot,
+            vector,
             &query,
             (&tenant, &sources),
             hybrid,
@@ -108,7 +117,7 @@ fn main() -> ExitCode {
         Command::Eval {
             config,
             #[cfg(feature = "embeddings")]
-            snapshot,
+            vector,
             #[cfg(feature = "embeddings")]
             hybrid,
         } => cli::run_eval_cmd(
@@ -117,7 +126,7 @@ fn main() -> ExitCode {
                 .as_deref(),
             cli.json,
             #[cfg(feature = "embeddings")]
-            snapshot.as_deref(),
+            vector,
             #[cfg(feature = "embeddings")]
             hybrid,
         ),

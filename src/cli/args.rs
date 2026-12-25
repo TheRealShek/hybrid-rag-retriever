@@ -25,11 +25,14 @@ pub(crate) enum Command {
         #[arg(long)]
         tokenizer: Option<PathBuf>,
     },
-    /// Build a CPU vector snapshot in a fresh directory.
+    /// Build a vector snapshot in a fresh directory.
     #[cfg(feature = "embeddings")]
     BuildVectors {
-        #[arg(long)]
-        snapshot: Option<PathBuf>,
+        #[command(flatten)]
+        vector: VectorOptions,
+        /// Maximum passages per batch before memory-pressure retries.
+        #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u8).range(1..=64))]
+        batch_size: u8,
     },
     /// Search indexed passages within one tenant.
     Search {
@@ -41,8 +44,8 @@ pub(crate) enum Command {
         #[arg(long, value_enum, default_value_t = SearchMode::Bm25)]
         mode: SearchMode,
         #[cfg(feature = "embeddings")]
-        #[arg(long)]
-        snapshot: Option<PathBuf>,
+        #[command(flatten)]
+        vector: VectorOptions,
         #[cfg(feature = "embeddings")]
         #[command(flatten)]
         hybrid: HybridOptions,
@@ -55,10 +58,9 @@ pub(crate) enum Command {
     Eval {
         #[arg(long)]
         config: PathBuf,
-        /// Override the vector snapshot path for vector or hybrid evaluation.
         #[cfg(feature = "embeddings")]
-        #[arg(long)]
-        snapshot: Option<PathBuf>,
+        #[command(flatten)]
+        vector: VectorOptions,
         #[cfg(feature = "embeddings")]
         #[command(flatten)]
         hybrid: HybridOptions,
@@ -72,6 +74,37 @@ pub(crate) enum SearchMode {
     Vector,
     #[cfg(feature = "embeddings")]
     Hybrid,
+}
+
+#[cfg(feature = "embeddings")]
+#[derive(clap::Args)]
+pub(crate) struct VectorOptions {
+    /// Override the vector snapshot path.
+    #[arg(long)]
+    pub(crate) snapshot: Option<PathBuf>,
+    /// Inference device for vector or hybrid retrieval (default cpu).
+    #[arg(long, value_enum)]
+    pub(crate) device: Option<DeviceChoice>,
+}
+
+#[cfg(feature = "embeddings")]
+#[derive(Clone, Copy, Default, ValueEnum)]
+pub(crate) enum DeviceChoice {
+    #[default]
+    Cpu,
+    Cuda,
+    Auto,
+}
+
+#[cfg(feature = "embeddings")]
+impl From<DeviceChoice> for hrr::EmbeddingDevice {
+    fn from(choice: DeviceChoice) -> Self {
+        match choice {
+            DeviceChoice::Cpu => Self::Cpu,
+            DeviceChoice::Cuda => Self::Cuda,
+            DeviceChoice::Auto => Self::Auto,
+        }
+    }
 }
 
 #[cfg(feature = "embeddings")]

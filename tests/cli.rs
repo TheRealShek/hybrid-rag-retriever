@@ -60,6 +60,52 @@ fn all_failed_first_import_exits_three_and_emits_failure_report() {
 
 #[cfg(feature = "embeddings")]
 #[test]
+fn device_and_batch_size_flags_validate_before_loading_the_runtime() {
+    let fixture = temp_fixture("cli-device-args");
+    let config = fixture.join("bm25-eval.toml");
+    let questions = fixture.join("questions.jsonl");
+    fs::write(&questions, "").unwrap();
+    fs::write(
+        &config,
+        format!("questions_path = {questions:?}\nmodes = ['bm25']\n"),
+    )
+    .unwrap();
+
+    for args in [
+        vec!["build-vectors", "--batch-size", "0"],
+        vec!["build-vectors", "--batch-size", "65"],
+        vec![
+            "search", "Tokio", "--tenant", "ws", "--mode", "bm25", "--device", "cuda",
+        ],
+        vec![
+            "eval",
+            "--config",
+            config
+                .to_str()
+                .unwrap(),
+            "--device",
+            "auto",
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_hrr"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output
+                .status
+                .code(),
+            Some(2),
+            "args={args:?}, stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[cfg(feature = "embeddings")]
+#[test]
 #[ignore = "requires the pinned BGE model and ONNX Runtime CPU library"]
 fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     let fixture = temp_fixture("cli-vector");
