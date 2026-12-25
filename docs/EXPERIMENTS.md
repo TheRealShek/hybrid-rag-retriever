@@ -1,5 +1,11 @@
 # Retrieval Experiments (Phase 4)
 
+> **Current default & authoritative scores (`human_verified`, 150 questions):** `max_tokens=512`, `overlap=0`, vector-only heading context (BM25 body-only), `d=50`, `k=60`, `w=1:1`, `budget=2048`.
+> - **`dev` (105, `hybrid` raw):** R@5 **`0.7151`**, Hit@5 **`0.7527`**, MRR **`0.5250`**, nDCG@5 **`0.5934`** (0 lost / 0 gained packed)
+> - **`held_out` (45, `hybrid` raw):** R@5 **`0.7051`**, Hit@5 **`0.7436`**, MRR **`0.4969`**, nDCG@5 **`0.5769`** (0 lost / 0 gained packed)
+>
+> See [Re-measurement on `human_verified` labels](#re-measurement-on-human_verified-labels-512-tokens-vector-only-heading-context-budget2048) for full tables. The sweeps below document the tuning path on the earlier draft labels.
+
 Controlled, single-knob experiments on the **105-question dev split** (`93` answerable, `12` unanswerable, `~1.08%` per answerable question) from [evals/questions.jsonl](../evals/questions.jsonl), run against the `11,327`-chunk corpus (`experiments/baseline.toml`, `--release --locked --features embeddings --device cuda`, actual placement `cuda+cpu`).
 
 Speed, RAM/VRAM, and hardware baselines live in [BENCHMARKS.md](BENCHMARKS.md). Immutable JSON records for every run live under `experiments/results/eval/`. The `45`-question `held_out` split stays untouched until the final frozen configuration.

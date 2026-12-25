@@ -30,7 +30,7 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Embedding** is a numeric vector produced by a model from text. Vector search compares embeddings to rank passages by similarity.
 
-**Vector snapshot** stores embedding rows and their chunk locations for one read of the corpus. The locations let search results resolve to the original passages. The CLI uses the snapshot’s corpus fingerprint to reject results after the corpus changes. CPU vector evaluation checks the same fingerprint before scoring the labeled questions.
+**Vector snapshot** stores embedding rows (`vectors.f32`) and their chunk locations (`vector-map.sqlite3`) for one read of the corpus. The locations let search results resolve to the original passages. Search and evaluation check the snapshot’s corpus and encoder fingerprint before scoring, regardless of whether embeddings ran on CPU or CUDA.
 
 **CLS pooling** uses the model output for the first special token (`[CLS]`) as the vector for the entire input.
 
@@ -55,3 +55,13 @@ A caller asks a question within one tenant and receives ranked passages with the
 **Unanswerable question** is a question whose answer is absent from the searchable material in the selected workspace.
 
 **Weighted reciprocal rank fusion (RRF)** combines rankings by adding `weight / (60 + rank)` for each list that contributes a chunk. Both weights default to 1.
+
+**Corpus fingerprint** is the BLAKE3 hash summarizing the indexed corpus state (and encoder identity for vector snapshots). Derived indexes store it so stale reads fail closed or trigger a verified rebuild.
+
+**Occurrence ID** identifies a specific chunk occurrence by tenant, source, relative path, document revision, and byte range `[start, end)`.
+
+**Scaffolding** is non-content markup detected by the parser (leading YAML frontmatter, complete HTML comments, empty `id` anchors, and bare `<dl>`, `</dl>`, `</Listing>` wrappers). Chunks containing only scaffolding are suppressed without modifying original document bytes.
+
+**Duplicate slots** counts repeated exact passage text appearing in raw top evaluation results before deduplication.
+
+**Generation** *(Phase 5, planned)* is an immutable directory holding a complete published snapshot (SQLite DB, Tantivy index, vectors, and manifest), switched atomically by updating the active pointer.

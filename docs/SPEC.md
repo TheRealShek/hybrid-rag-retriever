@@ -55,9 +55,9 @@ Store original UTF-8 bytes and half-open byte ranges `[start, end)` for citation
 
 Use [pulldown-cmark’s offset iterator](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/struct.Parser.html#method.into_offset_iter) for Markdown headings, paragraphs, lists and code blocks. Treat blank lines as paragraph breaks in plain text. Prefer the first level-one heading for the title, otherwise use the filename. Preserve code and punctuation in the original text.
 
-Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.from_file.html) with the model’s pinned `tokenizer.json`. Disable automatic truncation. Count each assembled input again after splitting. Use tokenizer offsets on valid UTF-8 boundaries for hard splits. Reserve at most 25% of the chunk limit for context, trimming even the nearest heading if necessary. Avoid repeating the title. Default to context in both indexes and freeze the resulting ranges for the four context experiments.
+Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.from_file.html) with the model’s pinned `tokenizer.json`. Disable automatic truncation. Count each assembled input again after splitting. Use tokenizer offsets on valid UTF-8 boundaries for hard splits. Reserve at most 25% of the chunk limit for context, trimming even the nearest heading if necessary. Avoid repeating the title.
 
-Current default after Phase 4 evaluation (see [EXPERIMENTS.md](EXPERIMENTS.md)): structure-aware chunking with a maximum of `512` tokens including title, heading path and special tokens, `0` overlap, and heading context indexed for vectors only (BM25 body-only; pass `--keyword-context` to include headings in BM25 too). The original `256`-token + both-index baseline remains selectable via `--max-tokens 256 --keyword-context`. Legacy data directories created without `corpus_settings` continue to default to `keyword_context = true`.
+**Current default:** structure-aware chunking with `512` max tokens (including title, heading path, and special tokens), `0` overlap, and heading context indexed for vectors only (BM25 is body-only; pass `--keyword-context` to include headings in BM25 too). Legacy data directories created without `corpus_settings` continue to default to `keyword_context = true`. Historical ablation comparisons (including the earlier `256`-token + both-index baseline) live in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 When space is tight, preserve the nearest heading first and shorten the rest of the indexed path. Keep the full path for citations.
 
@@ -93,13 +93,17 @@ A passage saying “the value is dropped when the last owner goes away” may ne
 
 ## Storage and publication
 
-Use one local data directory per indexing configuration. A small SQLite catalog records the active and previous generation IDs. Each generation is an immutable directory containing its own SQLite metadata and original text, Tantivy index, vector file and manifest. The manifest records schema and configuration versions, model identity, counts, file sizes and checksums.
+### Current storage (Phases 1–4)
 
-Store vectors as contiguous little-endian 384-element `f32` rows. SQLite maps each occurrence to its vector row and holds the tenant and source IDs. A `corpus_settings` table binds per-directory indexing settings (such as `keyword_context`, defaulting to `true` for legacy corpora without the table) and rejects mixed settings in the same data directory. Load the rows and a compact list of eligible row references per tenant and source into memory. Fetch passage text only for selected results. Reject invalid offsets, wrong dimensions, missing references and non-finite values.
+Use one local data directory per indexing configuration. A `corpus_settings` table binds per-directory indexing settings (such as `keyword_context`, defaulting to `true` for legacy corpora without the table) and rejects mixed settings in the same data directory.
 
-The Phase 3 library implements the vector file and a separate SQLite occurrence mapping in a fresh directory. It accepts already-computed embeddings and returns ranked occurrence identities. Keyword and vector hits use the same chunk location to look up original text in the corpus. The library can also build a fresh snapshot from one SQLite read transaction, embedding stored chunk context and text in bounded batches. The feature-gated CLI builds snapshots with `hrr build-vectors` and searches them with `hrr search --mode vector`. The default snapshot path is `vectors/` under the data directory. Each build requires a fresh destination. The mapping database stores a fingerprint of the vector corpus and encoder, which search verifies in the same SQLite read transaction that loads the cited passages. Vector evaluation verifies the same snapshot fingerprint against the corpus read used for its evidence labels. The published generation and manifest design below remains Phase 5 work.
+Vectors are stored as contiguous little-endian 384-element `f32` rows in `vectors.f32`, with a separate SQLite occurrence mapping (`vector-map.sqlite3`) holding tenant IDs, source IDs, and chunk locations in a fresh directory (`vectors/` by default). The library accepts already-computed embeddings or streams chunks from one SQLite read transaction to build a snapshot in bounded batches. Search loads rows and eligible references per tenant/source into memory, fetches original passage text only for selected results, and rejects invalid offsets, wrong dimensions, missing references, and non-finite values. Both `hrr search` and `hrr eval` verify the snapshot’s corpus + encoder fingerprint against the same SQLite read used to load passages or evidence labels.
 
-### Publishing an update
+### Planned publication model (Phase 5)
+
+A small SQLite catalog will record active and previous generation IDs. Each generation will be an immutable directory containing its own SQLite metadata and original text, Tantivy index, vector file, and manifest (schema/config versions, model identity, counts, file sizes, and checksums).
+
+#### Publishing an update (Phase 5, planned)
 
 1. Take an exclusive writer file lock for the data directory. Reject a second writer as busy. Read the active generation and stage changes under a fresh ID. Skip publication when nothing changed.
 2. Reuse unchanged text and embeddings, including those from untouched sources and tenants. Build a complete new snapshot and rebuild Tantivy from its entries. This costs extra disk space and indexing time on each changed run. Measure both before optimizing. A model or preprocessing change that affects every vector requires a complete compatible rebuild. Abort if any required input cannot be rebuilt.
@@ -130,7 +134,7 @@ Implement a small reference BM25 scorer to learn how term frequency, document fr
 
 ## Local inference
 
-The optional `embeddings` library feature verifies the bundled tokenizer and the ONNX artifact by BLAKE3, then encodes passage batches and individual queries on CPU or CUDA. See the [CPU reference check](../README.md#check-the-cpu-embedding) and [CUDA setup](../README.md#try-cuda-inference) for artifact setup and the reference tests.
+The optional `embeddings` library feature verifies the bundled tokenizer and the ONNX artifact by BLAKE3, then encodes passage batches and individual queries on CPU or CUDA. See [reference tests](../README.md#reference-tests) and [CUDA inference](../README.md#cuda-inference) for artifact setup and verification commands.
 
 Use ONNX Runtime directly through Rust’s `ort` crate. Handle tokenization, batching, tensor inputs, pooling when the model requires it and normalization in the embedding pipeline.
 
@@ -144,14 +148,17 @@ Benchmark on the development machine with an i7-12650H, 16 GB RAM and an RTX 306
 
 ## CLI and HTTP contracts
 
-Use one Rust package. Keep shared behavior and typed errors in the library, CLI and HTTP adapters in focused modules and startup in a thin binary. Apply the `rust-conventions` skill throughout. These are planned commands.
+Use one Rust package. Keep shared behavior and typed errors in the library, CLI and HTTP adapters in focused modules and startup in a thin binary. Apply the `rust-conventions` skill throughout. `ingest`, `build-vectors`, `search`, and `eval` are implemented; `sync` (Phase 5) and `serve` (Phase 6) are planned.
 
 ```sh
+# Implemented
 hrr ingest ./book/src --tenant rust --source book
 hrr build-vectors --device cpu
-hrr sync ./book/src --tenant rust --source book
 hrr search "Why did my value move?" --tenant rust --source book --mode hybrid --limit 5 --budget 1024 --explain
 hrr eval --config experiments/baseline.toml
+
+# Planned (Phases 5–6)
+hrr sync ./book/src --tenant rust --source book
 hrr serve --bind 127.0.0.1:8080
 ```
 
