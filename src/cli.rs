@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use anyhow::Context;
 use hrr::{
-    Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, EvalConfig,
-    EvalError, IngestError, KeywordError, KeywordIndex, ingest_with_chunker, run_eval,
+    Chunker, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, EvalConfig, EvalError, IngestError,
+    KeywordError, KeywordIndex, ingest_with_chunker, run_eval,
 };
 
 pub(super) struct CliExit {
@@ -48,15 +48,17 @@ pub(super) fn run_ingest(
     tenant: &str,
     source: &str,
     tokenizer: Option<PathBuf>,
+    max_tokens: u16,
     json: bool,
 ) -> Result<ExitCode, CliExit> {
     // Verify the pinned tokenizer unless a custom file was supplied.
+    let max_tokens = usize::from(max_tokens);
     let chunker = match tokenizer {
-        Some(path) => Chunker::from_file(&path, DEFAULT_MAX_TOKENS),
+        Some(path) => Chunker::from_file(&path, max_tokens),
         None => Chunker::from_pinned_file(
             Path::new(DEFAULT_TOKENIZER_PATH),
             DEFAULT_TOKENIZER_BLAKE3,
-            DEFAULT_MAX_TOKENS,
+            max_tokens,
         ),
     }
     .context("loading tokenizer")?;

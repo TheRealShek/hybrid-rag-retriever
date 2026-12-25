@@ -23,7 +23,10 @@ fn main() -> ExitCode {
             tenant,
             source,
             tokenizer,
-        } => cli::run_ingest(data_dir, &root, &tenant, &source, tokenizer, cli.json),
+            max_tokens,
+        } => cli::run_ingest(
+            data_dir, &root, &tenant, &source, tokenizer, max_tokens, cli.json,
+        ),
         Command::Search {
             query,
             tenant,
