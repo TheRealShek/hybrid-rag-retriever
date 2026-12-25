@@ -5,8 +5,8 @@ mod parsing;
 
 pub(crate) use chunking::assemble_index_text;
 pub use chunking::{
-    Chunk, ChunkError, Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3,
-    DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
+    Chunk, ChunkError, Chunker, DEFAULT_KEYWORD_CONTEXT, DEFAULT_MAX_TOKENS,
+    DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
 };
 pub use discovery::{DiscoveredSource, DiscoveryError, discover_source};
 pub use parsing::{BlockKind, DocumentBlock, DocumentFormat, ParsedDocument, parse_document};
@@ -68,7 +68,8 @@ pub fn ingest(
         Path::new(DEFAULT_TOKENIZER_PATH),
         DEFAULT_TOKENIZER_BLAKE3,
         DEFAULT_MAX_TOKENS,
-    )?;
+    )?
+    .with_keyword_context(DEFAULT_KEYWORD_CONTEXT);
     ingest_with_chunker(root, tenant, source, data_dir, &chunker)
 }
 

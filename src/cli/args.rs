@@ -30,9 +30,9 @@ pub(crate) enum Command {
         /// Optional prose overlap tokens carried from the previous chunk in the same section.
         #[arg(long, default_value_t = 0)]
         overlap_tokens: u16,
-        /// Exclude title/heading context from BM25 indexing while keeping it for vectors.
+        /// Include title/heading context in BM25 indexing (default: vector only).
         #[arg(long, default_value_t = false)]
-        no_keyword_context: bool,
+        keyword_context: bool,
     },
     /// Build a vector snapshot in a fresh directory.
     #[cfg(feature = "embeddings")]

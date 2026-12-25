@@ -108,7 +108,7 @@ fn title_is_deduplicated_while_preserving_the_nearest_heading() {
 
     let long_middle = "middle ".repeat(80);
     let tight = format!("# Rust\n\n## {long_middle}\n\n### Rust\n\nShort text.\n");
-    let tight_chunks = chunker
+    let tight_chunks = default_chunker(256)
         .chunk_document(
             &tight,
             &parse_document(&tight, "rust.md", DocumentFormat::Markdown),
@@ -188,7 +188,7 @@ fn long_nearest_heading_is_trimmed_within_25_percent_on_valid_utf8() {
     let long_inner = "café ".repeat(100);
     let source = format!("# {long_outer}\n\n## {long_inner}\n\nShort passage.\n");
     let parsed = parse_document(&source, "long.md", DocumentFormat::Markdown);
-    let chunker = default_chunker(DEFAULT_MAX_TOKENS);
+    let chunker = default_chunker(256);
     let chunks = chunker
         .chunk_document(&source, &parsed)
         .unwrap();
@@ -199,7 +199,7 @@ fn long_nearest_heading_is_trimmed_within_25_percent_on_valid_utf8() {
         .count_tokens(&chunk.context_prefix, false)
         .unwrap();
     assert!(
-        context_tokens <= DEFAULT_MAX_TOKENS / 4,
+        context_tokens <= 256 / 4,
         "context tokens {context_tokens} exceeded 25% cap"
     );
     assert!(
@@ -371,7 +371,7 @@ fn repeated_ingest_is_idempotent_shrinking_drops_old_and_config_change_rechunks(
     assert_eq!(second.chunks_written, 0);
 
     // Same file bytes, different chunking configuration -> rechunk and refresh config_hash.
-    let small_chunker = default_chunker(64);
+    let small_chunker = default_chunker(64).with_keyword_context(false);
     let rechunked = ingest_with_chunker(&root, "rust", "book", &data_dir, &small_chunker).unwrap();
     assert_eq!(rechunked.added, 0);
     assert_eq!(rechunked.updated, 1);
