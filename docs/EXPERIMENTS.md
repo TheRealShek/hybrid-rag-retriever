@@ -114,3 +114,24 @@ Keep the defaults **`candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `
 ### Next experiment to combine the two big wins
 
 Test **`512`-token chunks + `vector_only` context** (the two strongest discoveries so far, both `+5` pts individually!) and compare `budget = 1024` vs `2048` before running the final frozen `45`-question `held_out` evaluation.
+
+## Sweep 4: Combined `512`-token chunks + `vector_only` context (`budget = 1024 / 2048`)
+
+**Hypothesis:** Combining `512`-token chunks (Sweep 3) with `vector_only` context (Sweep 2) stacks the gains, and raising the packing budget to `2,048` eliminates the `512`-token packing losses.
+
+**Setup:** Re-ingested all 5 sources with `--max-tokens 512` (`8,000` chunks) into `.hrr/runs/phase4-combo/ctx/`, built its CUDA vector snapshot (`43.31 s`), copied `corpus.sqlite3` into `plain/` with `context_prefix = ''`, and evaluated all 4 combinations with `depth=50, k=60, w=1:1`.
+
+| Config | Run ID | Budget | Raw R@5 | Raw H@5 | Raw MRR | Raw nDCG@5 | Packed R@5 | Packed MRR | `lost` / `gain` | `error_code` | `concept` | `identifier` | `paraphrase` | `multi_pass.` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| `256` + `both` (orig base) | [p4-ctx-both](../experiments/results/eval/20261225T0507Z-60c9c24-p4-ctx-both.json) | 1024 | 0.6183 | 0.6452 | 0.4400 | 0.4611 | 0.6183 | 0.4152 | `0 / 0` | 1.000 | 0.800 | 0.750 | 0.250 | 0.250 |
+| `512` + `both` | [p4-512-both-b1024](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-both-b1024.json) | 1024 | 0.6720 | 0.6882 | **0.5097** | 0.5314 | 0.6344 | 0.4780 | `5 / 0` | 1.000 | 0.900 | 0.813 | 0.313 | 0.250 |
+| `512` + `both` | [p4-512-both-b2048](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-both-b2048.json) | 2048 | 0.6720 | 0.6882 | **0.5097** | 0.5314 | 0.6720 | 0.4882 | `0 / 0` | 1.000 | 0.900 | 0.813 | 0.313 | 0.250 |
+| `512` + `vector_only` | [p4-512-veconly-b1024](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-veconly-b1024.json) | 1024 | **0.7258** | **0.7419** | 0.5031 | **0.5467** | 0.6667 | 0.4758 | `8 / 1` | **1.000** | **0.900** | **0.875** | **0.500** | **0.350** |
+| **`512` + `vector_only`** | [p4-512-veconly-b2048](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-veconly-b2048.json) | 2048 | **0.7258** | **0.7419** | 0.5031 | **0.5467** | **0.7258** | **0.4903** | **`0 / 0`** | **1.000** | **0.900** | **0.875** | **0.500** | **0.350** |
+
+### What we learned
+
+1. **The two wins stacked almost additively:** `256 + both` (`0.6183`) -> `512 + both` (`0.6720`, `+5.4`) -> `512 + vector_only` (`0.7258`, **`+10.75` pts total Recall@5**, `+9.67` pts Hit@5, `+8.56` pts nDCG@5!).
+2. **`paraphrase` doubled** (`0.250 -> 0.500`), `identifier` jumped to `0.875`, `multi_passage` rose to `0.350`, `concept` hit `0.900`, and `error_code` stayed `1.000`.
+3. **Packing budget matters at `512`:** at `budget = 1024`, `512 + vector_only` lost `8` spans (`gained 1`), reducing `packed R@5` to `0.6667` (still `+4.84` pts over the original baseline). At `budget = 2048`, **zero spans were lost** (`packed R@5 = 0.7258`, `packed MRR = 0.4903`).
+4. **Next step before adopting:** wire a clean `vector_only` context option into the production index builders (updating corpus/index fingerprints), freeze **`max_tokens=512, vector_only, budget=2048, depth=50, k=60, w=1:1`**, and run the untouched **`45`-question `held_out` split** once to confirm the gain generalizes.
