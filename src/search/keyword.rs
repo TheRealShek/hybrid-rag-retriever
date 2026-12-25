@@ -617,10 +617,18 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
         let index = Index::create_in_dir(&staging_dir, schema)?;
         register_tokenizer(&index);
 
+        let keyword_context = corpus::keyword_context_enabled(&transaction)?;
         let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
         corpus::visit_chunks(&transaction, |chunk| -> Result<(), KeywordError> {
+            let prefix = if keyword_context {
+                chunk
+                    .context_prefix
+                    .as_str()
+            } else {
+                ""
+            };
             let index_text = assemble_index_text(
-                &chunk.context_prefix,
+                prefix,
                 chunk
                     .code_language
                     .as_deref(),

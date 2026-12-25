@@ -25,6 +25,7 @@ fn main() -> ExitCode {
             tokenizer,
             max_tokens,
             overlap_tokens,
+            no_keyword_context,
         } => cli::run_ingest(
             data_dir,
             &root,
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
                 tokenizer,
                 max_tokens,
                 overlap_tokens,
+                keyword_context: !no_keyword_context,
             },
             cli.json,
         ),

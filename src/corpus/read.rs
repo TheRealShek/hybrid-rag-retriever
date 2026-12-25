@@ -233,6 +233,10 @@ pub(crate) fn vector_fingerprint(connection: &Connection) -> Result<String, rusq
 
 fn fingerprint(connection: &Connection, vector: bool) -> Result<String, rusqlite::Error> {
     let mut hasher = blake3::Hasher::new();
+    // Preserve legacy corpus fingerprints when keyword_context uses the default (`true`).
+    if !vector && !super::keyword_context_enabled(connection)? {
+        hasher.update(b"kw-ctx=0|");
+    }
     let mut doc_stmt = connection.prepare(
         "SELECT tenant_id, source_id, relative_path, revision
          FROM documents

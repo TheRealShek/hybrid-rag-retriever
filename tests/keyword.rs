@@ -253,3 +253,105 @@ fn build_refuses_to_replace_unrelated_keyword_index_dir() {
 
     fs::remove_dir_all(fixture).unwrap();
 }
+
+#[test]
+fn body_only_keyword_context_omits_headings_and_rejects_mixed_dir() {
+    use hrr::{
+        Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, IngestError,
+        ingest_with_chunker,
+    };
+    use std::path::Path;
+
+    let fixture = temp_fixture("kw-body-only");
+    let docs = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(
+        docs.join("rc.md"),
+        "# SmartPointersTitle\n\nDropped when the last owner goes away.\n",
+    )
+    .unwrap();
+
+    let body_only = Chunker::from_pinned_file(
+        Path::new(DEFAULT_TOKENIZER_PATH),
+        DEFAULT_TOKENIZER_BLAKE3,
+        DEFAULT_MAX_TOKENS,
+    )
+    .unwrap()
+    .with_keyword_context(false);
+    ingest_with_chunker(&docs, "ws", "book", &data_dir, &body_only).unwrap();
+
+    // Preserved in SQLite for vector embeddings:
+    let conn = rusqlite::Connection::open(data_dir.join("corpus.sqlite3")).unwrap();
+    let prefix: String = conn
+        .query_row("SELECT context_prefix FROM chunks LIMIT 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(prefix, "SmartPointersTitle");
+
+    // Excluded from BM25 index:
+    KeywordIndex::build_from_sqlite(&data_dir).unwrap();
+    let index = KeywordIndex::open(&data_dir).unwrap();
+    assert!(
+        index
+            .search("SmartPointersTitle", "ws", None, 5)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        index
+            .search("owner", "ws", None, 5)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Mixing keyword_context=true into the same data_dir is rejected:
+    let with_ctx = Chunker::from_pinned_file(
+        Path::new(DEFAULT_TOKENIZER_PATH),
+        DEFAULT_TOKENIZER_BLAKE3,
+        DEFAULT_MAX_TOKENS,
+    )
+    .unwrap();
+    let err = ingest_with_chunker(&docs, "ws", "book", &data_dir, &with_ctx);
+    assert!(matches!(err, Err(IngestError::InvalidInput(_))));
+
+    // Corrupt corpus_settings value fails closed instead of coercing to true:
+    conn.execute(
+        "UPDATE corpus_settings SET value = 'invalid' WHERE key = 'keyword_context'",
+        [],
+    )
+    .unwrap();
+    assert!(matches!(
+        KeywordIndex::build_from_sqlite(&data_dir),
+        Err(KeywordError::Database(_))
+    ));
+
+    // Legacy corpus without corpus_settings defaults to true and rejects --no-keyword-context:
+    let legacy_dir = fixture.join("legacy");
+    ingest_with_chunker(&docs, "ws", "book", &legacy_dir, &with_ctx).unwrap();
+    let legacy_conn = rusqlite::Connection::open(legacy_dir.join("corpus.sqlite3")).unwrap();
+    legacy_conn
+        .execute("DROP TABLE corpus_settings", [])
+        .unwrap();
+    assert!(matches!(
+        ingest_with_chunker(&docs, "ws", "book", &legacy_dir, &body_only),
+        Err(IngestError::InvalidInput(_))
+    ));
+    KeywordIndex::build_from_sqlite(&legacy_dir).unwrap();
+    let legacy_index = KeywordIndex::open(&legacy_dir).unwrap();
+    assert_eq!(
+        legacy_index
+            .search("SmartPointersTitle", "ws", None, 5)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    drop(legacy_index);
+    drop(legacy_conn);
+    drop(index);
+    drop(conn);
+    fs::remove_dir_all(fixture).unwrap();
+}

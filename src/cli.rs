@@ -46,6 +46,7 @@ pub(super) struct IngestChunking {
     pub(super) tokenizer: Option<PathBuf>,
     pub(super) max_tokens: u16,
     pub(super) overlap_tokens: u16,
+    pub(super) keyword_context: bool,
 }
 
 pub(super) fn run_ingest(
@@ -68,7 +69,8 @@ pub(super) fn run_ingest(
     }
     .context("loading tokenizer")?
     .with_overlap_tokens(usize::from(chunking.overlap_tokens))
-    .map_err(|error| CliExit::invalid(error.into()))?;
+    .map_err(|error| CliExit::invalid(error.into()))?
+    .with_keyword_context(chunking.keyword_context);
 
     // Import files before checking index freshness.
     let report =

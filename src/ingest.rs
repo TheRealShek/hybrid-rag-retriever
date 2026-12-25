@@ -108,6 +108,11 @@ pub fn ingest_with_chunker(
             "tenant {tenant:?}, source {source:?} is already bound to {bound_root:?}"
         )));
     }
+    if let Some(existing) = corpus::bind_keyword_context(&transaction, chunker.keyword_context())? {
+        return Err(IngestError::InvalidInput(format!(
+            "data directory is already configured with keyword_context={existing}; use a separate --data-dir"
+        )));
+    }
     let max_document_bytes =
         transaction.limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH)? as u64;
     let config_hash = chunker.config_hash();

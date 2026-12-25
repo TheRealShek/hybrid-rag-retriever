@@ -61,6 +61,10 @@ const SCHEMA: &str = "
         FOREIGN KEY (tenant_id, source_id, relative_path)
             REFERENCES documents (tenant_id, source_id, relative_path)
             ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS corpus_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
     ) STRICT;";
 
 pub(crate) enum Change {
@@ -116,6 +120,81 @@ pub(crate) fn bind_source(
             )?;
             Ok(None)
         }
+    }
+}
+
+const KEYWORD_CONTEXT_SETTING: &str = "keyword_context";
+
+fn parse_keyword_context_setting(raw: &str) -> rusqlite::Result<bool> {
+    match raw {
+        "1" => Ok(true),
+        "0" => Ok(false),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            format!("invalid corpus_settings {KEYWORD_CONTEXT_SETTING} value: {other:?}").into(),
+        )),
+    }
+}
+
+/// Bind whether BM25 indexes include `context_prefix` for this data directory.
+/// Existing corpora created without `corpus_settings` default to `true`.
+pub(crate) fn bind_keyword_context(
+    connection: &Connection,
+    enabled: bool,
+) -> rusqlite::Result<Option<bool>> {
+    connection.execute_batch(SCHEMA)?;
+
+    let stored: Option<String> = connection
+        .query_row(
+            "SELECT value FROM corpus_settings WHERE key = ?1",
+            params![KEYWORD_CONTEXT_SETTING],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    if let Some(raw) = stored {
+        let existing = parse_keyword_context_setting(&raw)?;
+        return Ok((existing != enabled).then_some(existing));
+    }
+
+    let has_documents: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM documents LIMIT 1)",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_documents && !enabled {
+        return Ok(Some(true));
+    }
+
+    connection.execute(
+        "INSERT INTO corpus_settings (key, value) VALUES (?1, ?2)",
+        params![KEYWORD_CONTEXT_SETTING, if enabled { "1" } else { "0" }],
+    )?;
+    Ok(None)
+}
+
+/// Return whether BM25 should index `context_prefix` (defaults to `true` for legacy corpora).
+pub(crate) fn keyword_context_enabled(connection: &Connection) -> rusqlite::Result<bool> {
+    let table_exists: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'corpus_settings')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !table_exists {
+        return Ok(true);
+    }
+
+    let stored: Option<String> = connection
+        .query_row(
+            "SELECT value FROM corpus_settings WHERE key = ?1",
+            params![KEYWORD_CONTEXT_SETTING],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match stored {
+        Some(raw) => parse_keyword_context_setting(&raw),
+        None => Ok(true),
     }
 }
 

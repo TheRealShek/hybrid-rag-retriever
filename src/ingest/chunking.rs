@@ -101,7 +101,9 @@ pub struct Chunker {
     tokenizer: Tokenizer,
     max_tokens: usize,
     overlap_tokens: usize,
+    keyword_context: bool,
     context_budget: usize,
+    base_config_hash: [u8; 32],
     config_hash: [u8; 32],
 }
 
@@ -181,9 +183,42 @@ impl Chunker {
             tokenizer,
             max_tokens,
             overlap_tokens: 0,
+            keyword_context: true,
             context_budget,
+            base_config_hash: config_hash,
             config_hash,
         })
+    }
+
+    /// Recompute `config_hash` deterministically from immutable base settings and opt-in
+    /// flags so builder methods are idempotent, reversible, and order-independent.
+    fn refresh_config_hash(&mut self) {
+        let mut hash = self.base_config_hash;
+        if self.overlap_tokens > 0 {
+            hash = hash_length_delimited(&[
+                &hash,
+                b"overlap",
+                &(self.overlap_tokens as u64).to_le_bytes(),
+            ]);
+        }
+        if !self.keyword_context {
+            hash = hash_length_delimited(&[&hash, b"no-keyword-context"]);
+        }
+        self.config_hash = hash;
+    }
+
+    /// Control whether heading/title `context_prefix` is included in keyword (BM25)
+    /// indexing. Disabling it leaves `context_prefix` intact for vector embeddings.
+    /// Leaving it enabled preserves the default configuration hash.
+    pub fn with_keyword_context(mut self, enabled: bool) -> Self {
+        self.keyword_context = enabled;
+        self.refresh_config_hash();
+        self
+    }
+
+    /// Return whether heading/title context is included in keyword indexing.
+    pub fn keyword_context(&self) -> bool {
+        self.keyword_context
     }
 
     /// Enable opt-in trailing prose overlap between consecutive chunks in the same section.
@@ -201,13 +236,7 @@ impl Chunker {
             });
         }
         self.overlap_tokens = overlap_tokens;
-        if overlap_tokens > 0 {
-            self.config_hash = hash_length_delimited(&[
-                &self.config_hash,
-                b"overlap",
-                &(overlap_tokens as u64).to_le_bytes(),
-            ]);
-        }
+        self.refresh_config_hash();
         Ok(self)
     }
 
@@ -395,8 +424,13 @@ impl Chunker {
             curr.range = range;
             curr.token_count = token_count;
             curr.content_hash = *blake3::hash(passage.as_bytes()).as_bytes();
+            let keyword_text = if self.keyword_context {
+                index_text.as_str()
+            } else {
+                passage
+            };
             curr.keyword_input_hash =
-                hash_length_delimited(&[b"keyword", &self.config_hash, index_text.as_bytes()]);
+                hash_length_delimited(&[b"keyword", &self.config_hash, keyword_text.as_bytes()]);
             curr.vector_input_hash =
                 hash_length_delimited(&[b"vector", &self.config_hash, index_text.as_bytes()]);
         }
@@ -1288,8 +1322,17 @@ impl Chunker {
         }
 
         let content_hash = *blake3::hash(passage.as_bytes()).as_bytes();
+
+        let keyword_owned;
+        let keyword_text = if self.keyword_context {
+            index_text.as_str()
+        } else {
+            keyword_owned = assemble_index_text("", code_language.as_deref(), passage);
+            keyword_owned.as_str()
+        };
         let keyword_input_hash =
-            hash_length_delimited(&[b"keyword", &self.config_hash, index_text.as_bytes()]);
+            hash_length_delimited(&[b"keyword", &self.config_hash, keyword_text.as_bytes()]);
+
         let vector_input_hash =
             hash_length_delimited(&[b"vector", &self.config_hash, index_text.as_bytes()]);
 
@@ -1762,6 +1805,30 @@ mod tests {
             .with_overlap_tokens(0)
             .unwrap();
         assert_eq!(base.config_hash(), zero.config_hash());
+        let kw_false_once = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+            .unwrap()
+            .with_keyword_context(false);
+        let kw_false_twice = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+            .unwrap()
+            .with_keyword_context(false)
+            .with_keyword_context(false);
+        let kw_toggled_back = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+            .unwrap()
+            .with_keyword_context(false)
+            .with_keyword_context(true);
+        assert_eq!(kw_false_once.config_hash(), kw_false_twice.config_hash());
+        assert_eq!(base.config_hash(), kw_toggled_back.config_hash());
+        let order_a = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+            .unwrap()
+            .with_overlap_tokens(12)
+            .unwrap()
+            .with_keyword_context(false);
+        let order_b = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+            .unwrap()
+            .with_keyword_context(false)
+            .with_overlap_tokens(12)
+            .unwrap();
+        assert_eq!(order_a.config_hash(), order_b.config_hash());
         assert!(matches!(
             Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
                 .unwrap()
