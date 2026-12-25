@@ -29,12 +29,12 @@ flowchart TD
 
 ## Parsing and chunking
 
-The parser exposes the ranges of an introduction and its code example separately, while [scaffolding detection](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding spans (complete comments, empty `id` anchors, and bare `<dl>`, `</dl>`, `</Listing>` wrappers). The chunker uses both ranges to keep the pair together in a fresh chunk when they fit within 256 tokens including the trimmed context prefix (capped at 25%) and special tokens, and suppresses emitted chunks whose non-whitespace bytes are entirely parser-confirmed scaffolding. Citations keep the full heading path and point into the original document bytes, while index inputs prepend the context prefix (and code language label on split code fragments) separately.
+The parser exposes the ranges of an introduction and its code example separately, while [scaffolding detection](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding spans (complete comments, empty `id` anchors, and bare `<dl>`, `</dl>`, `</Listing>` wrappers). The chunker uses both ranges to keep the pair together in a fresh chunk when they fit within the token budget (default 512 tokens) including the trimmed context prefix (capped at 25%) and special tokens, and suppresses emitted chunks whose non-whitespace bytes are entirely parser-confirmed scaffolding. Citations keep the full heading path and point into the original document bytes, while index inputs keep heading context for vector embeddings (and only prepend it to BM25 when `--keyword-context` is passed).
 
 ```mermaid
 flowchart TD
     Source["Original Markdown or plain text"] --> Blocks["Parser: title, headings and block byte ranges"]
-    Blocks --> Fit{"Does the group fit in 256 tokens with context?"}
+    Blocks --> Fit{"Does the group fit in the token budget (default 512) with context?"}
     Fit -->|Yes| Keep["Keep the group together"]
     Fit -->|No| Split["Split at block, sentence, code-line or token boundaries"]
     Keep --> Chunk["Chunker: recount final tokens and hash inputs with BLAKE3"]

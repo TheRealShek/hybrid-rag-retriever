@@ -61,7 +61,7 @@ Current default after Phase 4 evaluation (see [EXPERIMENTS.md](EXPERIMENTS.md)):
 
 When space is tight, preserve the nearest heading first and shorten the rest of the indexed path. Keep the full path for citations.
 
-Split oversized code blocks between lines. Keep the language label on each fragment and count it toward the 256-token limit. Split a line at a token boundary only if it cannot fit in a fresh fragment after accounting for context and the label.
+Split oversized code blocks between lines. Keep the language label on each fragment and count it toward the token limit (default 512 tokens). Split a line at a token boundary only if it cannot fit in a fresh fragment after accounting for context and the label.
 
 Use fixed-size chunks as a comparison. Later, consider semantic chunking with the existing embedding model to detect topic changes. Compare retrieval quality and ingestion time against the structure-aware default before adopting it.
 
@@ -179,7 +179,7 @@ Use structured tracing for request ID, generation, stage durations, candidate co
 
 Build `hrr eval` alongside the first keyword retriever. Use the same labeled questions and corpus revision for BM25, vector and fused runs.
 
-Start with 50 manually verified questions covering identifiers, error codes, concepts, paraphrases, comparisons, procedures, multi-passage questions and unanswerable questions. Use 35 for tuning and hold out 15 for the final check. Keep related questions in the same split. Report results by category and treat the small sample as exploratory. Report any later human-verified LLM drafts separately.
+Start with 50 manually verified questions covering identifiers, error codes, concepts, paraphrases, comparisons, procedures, multi-passage questions and unanswerable questions (the repo now uses 150 `human_verified` questions: 105 `dev` and 45 `held_out`). Keep related questions in the same split. Report results by category and treat small samples as exploratory. Report any later human-verified LLM drafts separately.
 
 Mark evidence spans in a specific document revision so the labels survive changes to chunk boundaries. Grade passages from 0 (irrelevant) through 1 (background), 2 (supporting evidence) and 3 (direct answer). Grades 2 and 3 count for Recall@5 and Hit@5. Use all four grades for nDCG@5.
 
@@ -234,8 +234,8 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 ### Phase 2. Keyword search and evaluation
 
 - [x] Implement reference BM25 and Tantivy search with mandatory tenant and optional source filters.
-- [ ] Label 50 questions, reserve 15 and implement the evaluation metrics in `hrr eval` (`hrr eval`, validation, and 50 draft questions marked `llm_draft_verified_offsets` are implemented; manual verification of the questions remains).
-- [ ] **Done** when hand-scored fixtures match, filters exclude out-of-scope results and the development baseline reproduces without ONNX (fixtures and baseline reproduction pass; manual verification of the 50 questions remains open).
+- [x] Label 150 questions (105 `dev`, 45 `held_out`) and implement the evaluation metrics in `hrr eval` (`origin: "human_verified"` after audit and correction of all 44 broken spans).
+- [x] **Done** when hand-scored fixtures match, filters exclude out-of-scope results and the development baseline reproduces without ONNX.
 
 ### Phase 3. Embeddings and vector search
 
@@ -254,7 +254,7 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 - [x] Deduplicate distinct occurrences of identical text among eligible candidates, enforce the hybrid token budget and explain token counts.
 - [x] Compare BM25, vector and hybrid retrieval on development questions and report evidence lost or gained during hybrid packing.
 - [x] Compare chunk sizes, overlap, context, candidate depth and fusion settings. Optionally test semantic splitting and rejection thresholds. (Sweeps 1-7 recorded in [EXPERIMENTS.md](EXPERIMENTS.md); winning config is `max_tokens=512, overlap=0, vector-only heading context, budget=2048, d=50, k=60, w=1:1` at `0.7258` dev Recall@5.)
-- [x] **Done** when the frozen configuration passes budget and citation checks and the held-out report compares all three methods before and after packing. (3-way `held_out` report recorded in [EXPERIMENTS.md](EXPERIMENTS.md): `512 + --no-keyword-context` beat `256 + both` by `+6.4` pts Hybrid R@5 and `+7.7` pts Hit@5. Note: the 150-question set remains `llm_draft_verified_offsets` pending manual Phase 2 verification.)
+- [x] **Done** when the frozen configuration passes budget and citation checks and the held-out report compares all three methods before and after packing. (3-way `held_out` report recorded in [EXPERIMENTS.md](EXPERIMENTS.md): `512 + --no-keyword-context` beat `256 + both` by `+6.4` pts Hybrid R@5 and `+7.7` pts Hit@5. Note: the 150-question labels were subsequently audited and corrected to `human_verified` in Phase 2 closure.)
 
 ### Phase 5. Updates and recovery
 

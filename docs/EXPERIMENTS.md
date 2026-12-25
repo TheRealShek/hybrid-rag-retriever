@@ -47,7 +47,7 @@ Speed, RAM/VRAM, and hardware baselines live in [BENCHMARKS.md](BENCHMARKS.md). 
 Keep the defaults **`candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `vector_weight = 1.0`**. Next Phase 4 experiments should focus on **what goes into the indexes** rather than fusion math:
 1. 4-way context ablation (plain text vs. BM25-only vs. vector-only vs. both) on frozen chunk ranges.
 2. Chunk size (`128 / 256 / 512`) and overlap sweeps.
-3. Inspecting `paraphrase` (`0.25`) and `multi_passage` (`0.25`) misses alongside manual review of the 150 draft questions.
+3. Inspecting `paraphrase` (`0.25`) and `multi_passage` (`0.25`) misses alongside manual review of the 150 draft questions (completed during Phase 2 closure; see the re-measurement section below).
 
 ## Sweep 2: 4-way context ablation (frozen chunk ranges)
 
@@ -109,7 +109,7 @@ Keep the defaults **`candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `
 1. **`128` tokens broke full-span containment.** Because 66 of 93 answerable questions have labeled spans longer than a `128`-token chunk (~96 body tokens after context), `nDCG@5` excluded 66 questions (`ndcg_excl=66`) and strict full-span `Recall@5` collapsed to `0.172` while nearly doubling chunks (`21,189`) and snapshot size (`35.18 MiB`).
 2. **`512` tokens beat `256` on every single metric and category** (`+5.4` pts raw `R@5`, `+7.0` pts `MRR`, `+7.0` pts `nDCG@5`) while shrinking the vector index by 29% (`13.29 MiB` vs `18.80 MiB`).
 3. **Important packing tradeoff:** under `budget=1024`, `512`-token chunks cannot all fit in the top 5, so packing skipped **5 covered spans** (`lost=5`), pulling `packed R@5` down from `0.6720 -> 0.6344` (still beating `256`'s `0.6183`, with `packed MRR` `+6.3` pts higher).
-4. **Label caveat:** the 150-question evidence spans were drafted against `256`-token chunks, which inherently penalizes `128` for splitting spans.
+4. **Label caveat:** the 150-question evidence spans in Sweeps 1-7 were drafted against `256`-token chunks, which inherently penalizes `128` for splitting spans. (44 broken spans were subsequently fixed and marked `human_verified`; see the re-measurement section below.)
 
 ### Next experiment to combine the two big wins
 
@@ -222,3 +222,27 @@ Run **once** after freezing all parameters, using the real production `--max-tok
 - **Realism check (`dev` vs `held_out`):** roughly 60% of the `dev` R@5 gain (`+6.4` of `+10.8` pts) held up on harder unseen `held_out` documents (`0.474 -> 0.539` vs `0.618 -> 0.726`).
 - **Budget `1024` vs `2048` on `held_out`:** both tied at `packed R@5 = 0.5385` and `H@5 = 0.5641`; `b=2048` eliminated all packing skips (`lost=0`, vs `lost=1 / gained=1` at `b=1024`).
 - **Note:** `heldout-default-256-both-b1024` was captured right before removing the legacy `kw-ctx=1|` fingerprint prefix in `src/corpus/read.rs`; retrieval behavior and scores are identical.
+
+## Re-measurement on `human_verified` labels (`512` tokens, vector-only heading context, `budget=2048`)
+
+After auditing all 150 draft questions (`llm_draft_verified_offsets` -> `human_verified`, `questions_blake3 = b04eed83594a`), fixing all 44 broken spans (wrong topic, missing answer, truncated fence, mismatched file, or oversized span), and rebuilding `.hrr` at the `512`-token default (`8,000` chunks, `corpus_fingerprint = 058cc76f214f`, `device=cuda+cpu`), both splits were re-evaluated with the frozen configuration.
+
+*Note: because `held_out` labels were corrected after the original Phase 4 run above, these `held_out` numbers are a re-measurement on corrected ground truth, not a fresh untouched split.*
+
+| Split | Mode | Run ID | R@5 | Hit@5 | MRR | nDCG@5 | nDCG excl. | p50 / p95 (ms) | `lost / gain` |
+|---|---|---|---:|---:|---:|---:|---:|---|---|
+| `dev` (105) | `bm25` | [verified-512-nokwctx-dev-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-dev-b2048.json) | 0.5538 | 0.5806 | 0.4424 | 0.4712 | 5 | 0.19 / 0.30 | - |
+| `dev` (105) | `vector` | [verified-512-nokwctx-dev-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-dev-b2048.json) | 0.6129 | 0.6344 | 0.4723 | 0.5201 | 5 | 2.39 / 3.34 | - |
+| `dev` (105) | **`hybrid` (raw)** | [verified-512-nokwctx-dev-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-dev-b2048.json) | **0.7151** | **0.7527** | **0.5250** | **0.5934** | 5 | 2.65 / 3.52 | `0 / 0` |
+| `dev` (105) | `hybrid_packed` | [verified-512-nokwctx-dev-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-dev-b2048.json) | 0.7151 | 0.7527 | 0.5154 | 0.5934 | 5 | - | `0 / 0` |
+| `held_out` (45) | `bm25` | [verified-512-nokwctx-heldout-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-heldout-b2048.json) | 0.6026 | 0.6410 | 0.4365 | 0.4858 | 3 | 0.21 / 0.32 | - |
+| `held_out` (45) | `vector` | [verified-512-nokwctx-heldout-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-heldout-b2048.json) | 0.5128 | 0.5641 | 0.3902 | 0.4265 | 3 | 2.19 / 3.21 | - |
+| `held_out` (45) | **`hybrid` (raw)** | [verified-512-nokwctx-heldout-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-heldout-b2048.json) | **0.7051** | **0.7436** | **0.4969** | **0.5769** | 3 | 2.55 / 3.93 | `0 / 0` |
+| `held_out` (45) | `hybrid_packed` | [verified-512-nokwctx-heldout-b2048](../experiments/results/eval/20261225T0652Z-0ff50c6-verified-512-nokwctx-heldout-b2048.json) | 0.7051 | 0.7436 | 0.4816 | 0.5769 | 3 | - | `0 / 0` |
+
+### Key deltas vs draft-label `512` runs
+
+- **`held_out` Hybrid jumped sharply:** R@5 `0.5385 -> 0.7051` (**`+16.7` pts**), Hit@5 `0.5641 -> 0.7436` (**`+18.0` pts**), MRR `0.3856 -> 0.4969` (**`+11.1` pts**), nDCG@5 `0.3962 -> 0.5769` (**`+18.1` pts**). BM25 and Vector also climbed `+10.3` and `+11.5` pts R@5.
+- **`dev` and `held_out` now align:** Hybrid R@5 gap shrank from `18.7` pts (`0.7258` vs `0.5385`) to **`1.0` pt** (`0.7151` vs `0.7051`).
+- **`nDCG@5` boundary exclusions:** `5` `dev` items (`dev-07, 09, 21, 45, 75`) and `3` `held_out` items (`hold-19, 26, 31`) cross a `512`-token chunk boundary, so `nDCG@5` excludes them (`Recall@5`, `Hit@5`, and `MRR` have zero exclusions).
+- **Packing:** zero spans lost or gained at `budget=2048` on both splits.

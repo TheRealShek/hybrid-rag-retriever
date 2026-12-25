@@ -2,7 +2,7 @@
 
 `hrr` is a Rust project for learning how retrieval systems find and rank passages from technical documentation. The goal is to compare keyword, vector, and hybrid search and return passages with citations.
 
-Phase 1 is complete and Phase 2 (BM25 keyword search and evaluation) is in progress. The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 256-token budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search, weighted hybrid search, and evaluation of all three modes from the CLI.
+Phases 1–4 are complete (including the audited 150-question evaluation set marked `human_verified`). The CLI imports Markdown and plain text into SQLite by tenant and source, parses structure with byte ranges (skipping leading YAML frontmatter and standalone HTML scaffolding), chunks passages within the pinned BGE-small-en-v1.5 512-token default budget, searches via Tantivy with mandatory tenant and optional source filters, and evaluates BM25 via `hrr eval`. The Phase 3 library can encode chunk text and queries on CPU, build vector snapshots from ingested chunks and run scoped exact search. Build with the `embeddings` feature to use CPU vector search, weighted hybrid search, and evaluation of all three modes from the CLI.
 
 ## Try it
 
@@ -24,7 +24,7 @@ cargo run --locked -- ingest ./corpora/tokio-rs-website --tenant workspace-b --s
 cargo run --locked -- eval --config experiments/baseline.toml
 ```
 
-Use `--data-dir` to choose a directory outside the source tree, `--tokenizer` on `ingest` to pass an alternate local `tokenizer.json`, and `--json` for machine-readable output on stdout. Run `ingest` again to see unchanged files counted without creating duplicate documents or chunks. The draft questions in `evals/questions.jsonl` are marked `llm_draft_verified_offsets` until manually reviewed.
+Use `--data-dir` to choose a directory outside the source tree, `--tokenizer` on `ingest` to pass an alternate local `tokenizer.json`, and `--json` for machine-readable output on stdout. Run `ingest` again to see unchanged files counted without creating duplicate documents or chunks. The 150 questions in `evals/questions.jsonl` (105 `dev`, 45 `held_out`) are marked `human_verified`.
 
 ## Check the CPU embedding
 
@@ -100,7 +100,7 @@ cargo run --locked --features embeddings -- eval --config experiments/baseline.t
 
 The development split scores all three modes against the same labeled byte ranges. Hybrid is also scored after deduplication and token packing. Add `--budget`, `--bm25-weight`, or `--vector-weight` to test different hybrid settings. Defaults match hybrid search. The report counts evidence spans lost and gained relative to the raw hybrid top results. Alternate citations from a deduplicated passage share its rank.
 
-Use `--json` for per-question candidates, packed token counts, alternate citations, latency percentiles, and snapshot metadata. Vector latency includes query embedding and ranking. Raw hybrid latency also includes keyword retrieval and fusion. Packed hybrid latency additionally includes reading the selected candidate text and packing it. Startup, fingerprint validation, and metric calculation are outside those measurements. `--snapshot PATH` selects a nondefault vector snapshot. `candidate_limit` applies per retriever and is capped at 50 when vector or hybrid is requested. The default build without `embeddings` still runs the keyword baseline and marks the other two modes unavailable. The bundled labels are drafts, so treat the comparison as exploratory.
+Use `--json` for per-question candidates, packed token counts, alternate citations, latency percentiles, and snapshot metadata. Vector latency includes query embedding and ranking. Raw hybrid latency also includes keyword retrieval and fusion. Packed hybrid latency additionally includes reading the selected candidate text and packing it. Startup, fingerprint validation, and metric calculation are outside those measurements. `--snapshot PATH` selects a nondefault vector snapshot. `candidate_limit` applies per retriever and is capped at 50 when vector or hybrid is requested. The default build without `embeddings` still runs the keyword baseline and marks the other two modes unavailable.
 
 ## Project docs
 
