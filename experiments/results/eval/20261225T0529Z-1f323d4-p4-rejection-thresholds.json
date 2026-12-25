@@ -1,0 +1,254 @@
+{
+  "schema_version": 1,
+  "run_id": "20261225T0529Z-1f323d4-p4-rejection-thresholds",
+  "timestamp_utc": "2026-12-25T05:29:27+00:00",
+  "git_sha": "1f323d4",
+  "kind": "eval",
+  "phase": "p4",
+  "sweep": "rejection_thresholds",
+  "source_run": "20261225T0518Z-ca57ab5-p4-512-veconly-b2048",
+  "tags": [
+    "dev",
+    "p4-rejection",
+    "512",
+    "vector_only"
+  ],
+  "curves": {
+    "bm25": [
+      {
+        "threshold": 5.0,
+        "unanswerable_rejected": 0,
+        "unanswerable_total": 12,
+        "answerable_kept": 93,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.543
+      },
+      {
+        "threshold": 8.0,
+        "unanswerable_rejected": 0,
+        "unanswerable_total": 12,
+        "answerable_kept": 89,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5
+      },
+      {
+        "threshold": 10.0,
+        "unanswerable_rejected": 1,
+        "unanswerable_total": 12,
+        "answerable_kept": 88,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.4892
+      },
+      {
+        "threshold": 12.0,
+        "unanswerable_rejected": 5,
+        "unanswerable_total": 12,
+        "answerable_kept": 87,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.4785
+      },
+      {
+        "threshold": 15.0,
+        "unanswerable_rejected": 10,
+        "unanswerable_total": 12,
+        "answerable_kept": 78,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.414
+      },
+      {
+        "threshold": 18.0,
+        "unanswerable_rejected": 10,
+        "unanswerable_total": 12,
+        "answerable_kept": 70,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.3817
+      },
+      {
+        "threshold": 20.0,
+        "unanswerable_rejected": 10,
+        "unanswerable_total": 12,
+        "answerable_kept": 57,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.3387
+      },
+      {
+        "threshold": 25.0,
+        "unanswerable_rejected": 12,
+        "unanswerable_total": 12,
+        "answerable_kept": 24,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.1505
+      }
+    ],
+    "vector": [
+      {
+        "threshold": 0.55,
+        "unanswerable_rejected": 0,
+        "unanswerable_total": 12,
+        "answerable_kept": 93,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.6022
+      },
+      {
+        "threshold": 0.6,
+        "unanswerable_rejected": 0,
+        "unanswerable_total": 12,
+        "answerable_kept": 91,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5914
+      },
+      {
+        "threshold": 0.62,
+        "unanswerable_rejected": 0,
+        "unanswerable_total": 12,
+        "answerable_kept": 87,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5806
+      },
+      {
+        "threshold": 0.65,
+        "unanswerable_rejected": 3,
+        "unanswerable_total": 12,
+        "answerable_kept": 83,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5806
+      },
+      {
+        "threshold": 0.68,
+        "unanswerable_rejected": 6,
+        "unanswerable_total": 12,
+        "answerable_kept": 83,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5806
+      },
+      {
+        "threshold": 0.7,
+        "unanswerable_rejected": 7,
+        "unanswerable_total": 12,
+        "answerable_kept": 82,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5806
+      },
+      {
+        "threshold": 0.72,
+        "unanswerable_rejected": 7,
+        "unanswerable_total": 12,
+        "answerable_kept": 82,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5806
+      },
+      {
+        "threshold": 0.75,
+        "unanswerable_rejected": 9,
+        "unanswerable_total": 12,
+        "answerable_kept": 77,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5699
+      },
+      {
+        "threshold": 0.78,
+        "unanswerable_rejected": 10,
+        "unanswerable_total": 12,
+        "answerable_kept": 74,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5484
+      },
+      {
+        "threshold": 0.8,
+        "unanswerable_rejected": 10,
+        "unanswerable_total": 12,
+        "answerable_kept": 66,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.4839
+      }
+    ],
+    "hybrid": [
+      {
+        "threshold": 0.015,
+        "unanswerable_rejected": 0,
+        "unanswerable_total": 12,
+        "answerable_kept": 93,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.7258
+      },
+      {
+        "threshold": 0.016,
+        "unanswerable_rejected": 0,
+        "unanswerable_total": 12,
+        "answerable_kept": 93,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.7258
+      },
+      {
+        "threshold": 0.0164,
+        "unanswerable_rejected": 1,
+        "unanswerable_total": 12,
+        "answerable_kept": 87,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.6613
+      },
+      {
+        "threshold": 0.02,
+        "unanswerable_rejected": 1,
+        "unanswerable_total": 12,
+        "answerable_kept": 87,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.6613
+      },
+      {
+        "threshold": 0.025,
+        "unanswerable_rejected": 1,
+        "unanswerable_total": 12,
+        "answerable_kept": 86,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.6613
+      },
+      {
+        "threshold": 0.028,
+        "unanswerable_rejected": 7,
+        "unanswerable_total": 12,
+        "answerable_kept": 80,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.6505
+      },
+      {
+        "threshold": 0.03,
+        "unanswerable_rejected": 8,
+        "unanswerable_total": 12,
+        "answerable_kept": 78,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.629
+      },
+      {
+        "threshold": 0.031,
+        "unanswerable_rejected": 8,
+        "unanswerable_total": 12,
+        "answerable_kept": 74,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.6183
+      },
+      {
+        "threshold": 0.032,
+        "unanswerable_rejected": 8,
+        "unanswerable_total": 12,
+        "answerable_kept": 59,
+        "answerable_total": 93,
+        "answerable_recall_at_5": 0.5
+      }
+    ]
+  },
+  "remaining_misses": {
+    "total": 27,
+    "answerable": 93,
+    "html_comment_in_evidence": 7,
+    "rule_marker_in_evidence": 3,
+    "by_category": {
+      "comparison": 4,
+      "concept": 2,
+      "identifier": 2,
+      "multi_passage": 8,
+      "paraphrase": 8,
+      "procedure": 3
+    }
+  }
+}

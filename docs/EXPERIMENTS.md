@@ -135,3 +135,31 @@ Test **`512`-token chunks + `vector_only` context** (the two strongest discoveri
 2. **`paraphrase` doubled** (`0.250 -> 0.500`), `identifier` jumped to `0.875`, `multi_passage` rose to `0.350`, `concept` hit `0.900`, and `error_code` stayed `1.000`.
 3. **Packing budget matters at `512`:** at `budget = 1024`, `512 + vector_only` lost `8` spans (`gained 1`), reducing `packed R@5` to `0.6667` (still `+4.84` pts over the original baseline). At `budget = 2048`, **zero spans were lost** (`packed R@5 = 0.7258`, `packed MRR = 0.4903`).
 4. **Next step before adopting:** wire a clean `vector_only` context option into the production index builders (updating corpus/index fingerprints), freeze **`max_tokens=512, vector_only, budget=2048, depth=50, k=60, w=1:1`**, and run the untouched **`45`-question `held_out` split** once to confirm the gain generalizes.
+
+## Sweep 5: Unanswerable rejection thresholds and miss audit
+
+**Hypothesis:** A score cutoff on raw vector cosine similarity, BM25, or hybrid RRF can reject unanswerable questions without hurting answerable recall.
+
+**Setup:** Analyzed saved per-question `top_score` distributions from [p4-512-veconly-b2048](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-veconly-b2048.json) (`93` answerable vs. `12` unanswerable dev questions). Record saved to [p4-rejection-thresholds](../experiments/results/eval/20261225T0529Z-1f323d4-p4-rejection-thresholds.json).
+
+| Signal | Answerable range (min / med / max) | Unanswerable range (min / med / max) | Sample operating point | Unanswerable rejected | Answerable kept |
+|---|---|---|---|---:|---:|
+| `bm25` | `6.43 / 21.36 / 39.60` | `9.23 / 12.59 / 24.07` | `score >= 15.0` | `10 / 12` (83.3%) | `78 / 93` (83.9%) |
+| `vector` (cosine) | `0.590 / 0.827 / 0.921` | `0.628 / 0.692 / 0.804` | `score >= 0.72` | `7 / 12` (58.3%) | `82 / 93` (88.2%) |
+| `hybrid` (RRF) | `0.0164 / 0.0323 / 0.0328` | `0.0164 / 0.0275 / 0.0328` | `score >= 0.028` | `7 / 12` (58.3%) | `80 / 93` (86.0%) |
+
+### What we learned
+
+1. **Do not reject using RRF score.** Because RRF discards raw similarity magnitude, in-domain wrong-workspace questions (`dev-105`, `dev-34`, `dev-101`, `dev-104`) can still hit rank 1 in both lists and tie the theoretical maximum (`0.0328`).
+2. **Vector cosine separates off-topic queries (`Terraform`, `React`: `0.63-0.69`),** rejecting `7/12` unanswerable questions at `0.72` while keeping `88.2%` of answerable questions (`Recall@5 0.6022 -> 0.5806` for vector alone). The 4 questions slipping past `0.72` are all in-domain Rust questions asked in the *wrong* workspace (`0.74-0.80`).
+3. **Remaining `27 / 93` hybrid misses** break down as `multi_passage` (8), `paraphrase` (8), `comparison` (4), `procedure` (3), `concept` (2), `identifier` (2).
+   - `7 / 27` missed evidence spans contain `<!-- ... -->` HTML comments.
+   - `3 / 27` contain `r[...]` Rust Reference rule markers.
+   - Several (`dev-02`, `dev-41`, `dev-64`, `dev-67`, `dev-69`, `dev-71`) already hit the **exact right file** in the top 3 on a different chunk.
+   - `dev-75` pulled `cargo-book/CHANGELOG.md` twice into the top 3 ahead of `guide/build-performance.md`.
+
+### Decision
+
+Do **not** enable a hard RRF rejection cutoff. Keep `vector` cosine thresholding optional for later downstream callers. Next tests to run one by one:
+1. **HTML comment stripping** inside index text on frozen `512 + vector_only` chunks.
+2. **Chunk overlap** (`~64` tokens on `512`-token chunks) to see if boundary hits help `multi_passage` and same-file misses.
