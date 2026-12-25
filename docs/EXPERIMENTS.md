@@ -163,3 +163,20 @@ Test **`512`-token chunks + `vector_only` context** (the two strongest discoveri
 Do **not** enable a hard RRF rejection cutoff. Keep `vector` cosine thresholding optional for later downstream callers. Next tests to run one by one:
 1. **HTML comment stripping** inside index text on frozen `512 + vector_only` chunks.
 2. **Chunk overlap** (`~64` tokens on `512`-token chunks) to see if boundary hits help `multi_passage` and same-file misses.
+
+## Sweep 6: HTML comment stripping (frozen `512`-token chunks)
+
+**Hypothesis:** Blanketing embedded `<!-- ... -->` HTML comments (`7 / 27` missed evidence spans contained them) removes indexing noise and improves BM25/vector ranking.
+
+**Setup:** Re-ingested `512`-token corpus (`8,000` chunks), replaced all bytes inside `1,089` HTML comments across `214` documents with spaces (preserving newlines and exact byte lengths so `[start_byte, end_byte)` stayed frozen), rebuilt the CUDA vector snapshot (`42.87 s`), and evaluated both `512 + vector_only` and `512 + both` at `budget=2048, depth=50, k=60, w=1:1`.
+
+| Config | Run ID | BM25 R@5 | Vector R@5 | Hybrid R@5 | Hybrid H@5 | Hybrid MRR | Hybrid nDCG@5 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `512 + vector_only` (raw) | [p4-512-veconly-b2048](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-veconly-b2048.json) | 0.5430 | 0.6022 | **0.7258** | **0.7419** | **0.5031** | **0.5467** |
+| `512 + vector_only` (no HTML) | [p4-512-veconly-nohtml](../experiments/results/eval/20261225T0533Z-68f5da4-p4-512-veconly-nohtml.json) | 0.5430 | **0.6129** | **0.7258** | **0.7419** | 0.5016 | 0.5457 |
+| `512 + both` (raw) | [p4-512-both-b2048](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-both-b2048.json) | 0.5484 | 0.6022 | **0.6720** | **0.6882** | **0.5097** | **0.5314** |
+| `512 + both` (no HTML) | [p4-512-both-nohtml](../experiments/results/eval/20261225T0533Z-68f5da4-p4-512-both-nohtml.json) | 0.5484 | **0.6129** | **0.6720** | **0.6882** | 0.5095 | **0.5314** |
+
+### Decision
+
+**Skip HTML-comment stripping.** Even after removing `1,089` comments across `214` documents, BM25 and hybrid had **0 wins and 0 losses** (vector alone flipped 1 question, `dev-79`: `0.6022 -> 0.6129`), and hybrid MRR/nDCG shifted by `< 0.002`. Not worth adding stripping complexity (revisit only if a future corpus has heavy HTML comment spam).
