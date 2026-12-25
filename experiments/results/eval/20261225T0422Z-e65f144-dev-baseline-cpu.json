@@ -1,0 +1,2142 @@
+{
+  "schema_version": 1,
+  "run_id": "20261225T0422Z-e65f144-dev-baseline-cpu",
+  "timestamp_utc": "2026-12-25T04:22:16+00:00",
+  "git_sha": "e65f144",
+  "dirty": false,
+  "kind": "eval",
+  "phase": "p3",
+  "config": "experiments/baseline.toml",
+  "tags": [
+    "release",
+    "dev",
+    "baseline",
+    "cpu",
+    "cpu"
+  ],
+  "split": "dev",
+  "vector": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "model_revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+    "device": "cpu",
+    "snapshot_fingerprint": "12218784fd61ed779f6f833db8ee298a4aa42a878f495a043365c4b1f1efb809"
+  },
+  "device_requested": "cpu",
+  "device_actual": "cpu",
+  "candidate_order_diffs_vs_cpu": {
+    "bm25": 0,
+    "vector": 0,
+    "hybrid": 0
+  },
+  "hardware": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12650H (10 cores / 16 threads)",
+    "ram_gib": 15.0,
+    "gpu": "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 620.85.02",
+    "os_kernel": "Linux 7.3.10-4-omarchy"
+  },
+  "runtime": {
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "ort_dylib": "/usr/lib/voxtype/cuda-13/libonnxruntime.so.1.24.4",
+    "cudnn_dir": "/tmp/hrr-cuda-check/runtime/nvidia/cudnn/lib (libcudnn.so.9)",
+    "model_id": "BAAI/bge-small-en-v1.5",
+    "model_revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+  },
+  "latency_summary": {
+    "repeats": 3,
+    "median_wall_s": 1.032,
+    "median_peak_rss_mib": 341.18,
+    "max_peak_vram_mib": 0,
+    "modes": {
+      "bm25": {
+        "median_p50_ms": 0.319,
+        "median_p95_ms": 0.554
+      },
+      "vector": {
+        "median_p50_ms": 5.544,
+        "median_p95_ms": 8.18
+      },
+      "hybrid": {
+        "median_p50_ms": 5.968,
+        "median_p95_ms": 8.689
+      },
+      "hybrid_packed": {
+        "median_p50_ms": 9.876,
+        "median_p95_ms": 14.168
+      }
+    }
+  },
+  "timing_runs": [
+    {
+      "requested_device": "cpu",
+      "actual_device": "cpu",
+      "repeat": 1,
+      "wall_s": 1.06,
+      "peak_rss_mib": 341.28,
+      "peak_vram_mib": 0,
+      "modes": {
+        "bm25": {
+          "p50_latency_ms": 0.326,
+          "p95_latency_ms": 0.554
+        },
+        "vector": {
+          "p50_latency_ms": 5.544,
+          "p95_latency_ms": 8.18
+        },
+        "hybrid": {
+          "p50_latency_ms": 6.194,
+          "p95_latency_ms": 8.969
+        },
+        "hybrid_packed": {
+          "p50_latency_ms": 10.247,
+          "p95_latency_ms": 14.78
+        }
+      }
+    },
+    {
+      "requested_device": "cpu",
+      "actual_device": "cpu",
+      "repeat": 2,
+      "wall_s": 1.032,
+      "peak_rss_mib": 341.1,
+      "peak_vram_mib": 0,
+      "modes": {
+        "bm25": {
+          "p50_latency_ms": 0.295,
+          "p95_latency_ms": 0.521
+        },
+        "vector": {
+          "p50_latency_ms": 5.553,
+          "p95_latency_ms": 7.95
+        },
+        "hybrid": {
+          "p50_latency_ms": 5.968,
+          "p95_latency_ms": 8.687
+        },
+        "hybrid_packed": {
+          "p50_latency_ms": 9.876,
+          "p95_latency_ms": 14.168
+        }
+      }
+    },
+    {
+      "requested_device": "cpu",
+      "actual_device": "cpu",
+      "repeat": 3,
+      "wall_s": 1.006,
+      "peak_rss_mib": 341.18,
+      "peak_vram_mib": 0,
+      "modes": {
+        "bm25": {
+          "p50_latency_ms": 0.319,
+          "p95_latency_ms": 0.627
+        },
+        "vector": {
+          "p50_latency_ms": 5.368,
+          "p95_latency_ms": 8.496
+        },
+        "hybrid": {
+          "p50_latency_ms": 5.658,
+          "p95_latency_ms": 8.689
+        },
+        "hybrid_packed": {
+          "p50_latency_ms": 9.673,
+          "p95_latency_ms": 13.855
+        }
+      }
+    }
+  ],
+  "modes": [
+    {
+      "mode": "bm25",
+      "status": "ok",
+      "question_count": 35,
+      "answerable_count": 31,
+      "ndcg_denominator": 31,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 4,
+      "unanswerable_returned": 4,
+      "mean_recall_at_k": 0.5967741935483871,
+      "mean_hit_at_k": 0.6129032258064516,
+      "mean_mrr": 0.5012043057975737,
+      "mean_ndcg_at_k": 0.5013387604868332,
+      "total_duplicate_slots": 0,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.58125,
+          "mean_ndcg_at_k": 0.5967132018086354
+        },
+        "concept": {
+          "count": 7,
+          "mean_recall_at_k": 0.8571428571428571,
+          "mean_hit_at_k": 0.8571428571428571,
+          "mean_mrr": 0.6666666666666667,
+          "mean_ndcg_at_k": 0.6989698943877676
+        },
+        "error_code": {
+          "count": 2,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 1.0,
+          "mean_ndcg_at_k": 1.0
+        },
+        "identifier": {
+          "count": 5,
+          "mean_recall_at_k": 0.6,
+          "mean_hit_at_k": 0.6,
+          "mean_mrr": 0.3657575757575758,
+          "mean_ndcg_at_k": 0.40355651216119987
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.125,
+          "mean_hit_at_k": 0.25,
+          "mean_mrr": 0.28198653198653195,
+          "mean_ndcg_at_k": 0.1532867981913646
+        },
+        "paraphrase": {
+          "count": 5,
+          "mean_recall_at_k": 0.2,
+          "mean_hit_at_k": 0.2,
+          "mean_mrr": 0.21778656126482213,
+          "mean_ndcg_at_k": 0.2
+        },
+        "procedure": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.625,
+          "mean_ndcg_at_k": 0.6577324383928644
+        },
+        "unanswerable": {
+          "count": 4,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 22.94397
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.045454545454545456,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 14.38963
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 22.854712
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 27.797522
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 23.479063
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 1,
+          "top_score": 9.238208
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 1,
+          "top_score": 6.987976
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 25.058104
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 23.973406
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 16.155794
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 23.487038
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 11.770395
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 23.876305
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 24.84929
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 21.271887
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 22.646473
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 33.252926
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.045454545454545456,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 20.948744
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.043478260869565216,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 21.999256
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 17.33392
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 15.2465725
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 25.274025
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 23.119064
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 20.352379
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 27.578146
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 20.098934
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 38.5907
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.037037037037037035,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 25.294935
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 19.077402
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 23.049515
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.09090909090909091,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 30.293652
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 9.988545
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 11.787663
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 14.438827
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 10.744913
+        }
+      ]
+    },
+    {
+      "mode": "vector",
+      "status": "ok",
+      "question_count": 35,
+      "answerable_count": 31,
+      "ndcg_denominator": 31,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 4,
+      "unanswerable_returned": 4,
+      "mean_recall_at_k": 0.6935483870967742,
+      "mean_hit_at_k": 0.7096774193548387,
+      "mean_mrr": 0.5425461924750351,
+      "mean_ndcg_at_k": 0.5603508725072882,
+      "total_duplicate_slots": 0,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.8,
+          "mean_ndcg_at_k": 0.8467132018086354
+        },
+        "concept": {
+          "count": 7,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.8857142857142858,
+          "mean_ndcg_at_k": 0.9124075438906488
+        },
+        "error_code": {
+          "count": 2,
+          "mean_recall_at_k": 0.5,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.1,
+          "mean_ndcg_at_k": 0.19342640361727081
+        },
+        "identifier": {
+          "count": 5,
+          "mean_recall_at_k": 0.6,
+          "mean_hit_at_k": 0.6,
+          "mean_mrr": 0.44722222222222224,
+          "mean_ndcg_at_k": 0.452371901428583
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.125,
+          "mean_hit_at_k": 0.25,
+          "mean_mrr": 0.2050189393939394,
+          "mean_ndcg_at_k": 0.09671320180863541
+        },
+        "paraphrase": {
+          "count": 5,
+          "mean_recall_at_k": 0.4,
+          "mean_hit_at_k": 0.4,
+          "mean_mrr": 0.2825490196078431,
+          "mean_ndcg_at_k": 0.3
+        },
+        "procedure": {
+          "count": 4,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.6875,
+          "mean_ndcg_at_k": 0.7654015779112127
+        },
+        "unanswerable": {
+          "count": 4,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.79810613
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8380799
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8231092
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8589207
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.84247935
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.623421
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.6064671
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.78853464
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.9072745
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.921217
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8390665
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.88021684
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.839948
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.7967354
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.7013777
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.7828488
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.7771346
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.83426297
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.029411764705882353,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8588723
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8885882
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.81659144
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8848463
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8216281
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.85160834
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.86742723
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8136017
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8510355
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0625,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8720214
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.09090909090909091,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8506508
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.75602084
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.8751898
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.6571324
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.6921834
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.73460895
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.6418274
+        }
+      ]
+    },
+    {
+      "mode": "hybrid",
+      "status": "ok",
+      "question_count": 35,
+      "answerable_count": 31,
+      "ndcg_denominator": 31,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 4,
+      "unanswerable_returned": 4,
+      "mean_recall_at_k": 0.7419354838709677,
+      "mean_hit_at_k": 0.7741935483870968,
+      "mean_mrr": 0.5574605687230827,
+      "mean_ndcg_at_k": 0.5891950227128884,
+      "total_duplicate_slots": 0,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.6458333333333334,
+          "mean_ndcg_at_k": 0.7326691395183482
+        },
+        "concept": {
+          "count": 7,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.9047619047619049,
+          "mean_ndcg_at_k": 0.9285714285714286
+        },
+        "error_code": {
+          "count": 2,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.75,
+          "mean_ndcg_at_k": 0.8154648767857288
+        },
+        "identifier": {
+          "count": 5,
+          "mean_recall_at_k": 0.8,
+          "mean_hit_at_k": 0.8,
+          "mean_mrr": 0.42666666666666664,
+          "mean_ndcg_at_k": 0.5035565121611999
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.25,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.19750957854406131,
+          "mean_ndcg_at_k": 0.15601263000095947
+        },
+        "paraphrase": {
+          "count": 5,
+          "mean_recall_at_k": 0.4,
+          "mean_hit_at_k": 0.4,
+          "mean_mrr": 0.28055555555555556,
+          "mean_ndcg_at_k": 0.28613531161467864
+        },
+        "procedure": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.6346153846153846,
+          "mean_ndcg_at_k": 0.6577324383928644
+        },
+        "unanswerable": {
+          "count": 4,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.03125
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.016393442
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031778056
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031544957
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.03175403
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.02662057
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.027777777777777776,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031498015
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031544957
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031544957
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.03175403
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032266457
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.038461538461538464,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05555555555555555,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.034482758620689655,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.028860029
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032266457
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.23719771276929622,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031746034
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.025746822
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.02345679
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.030578898
+        }
+      ]
+    }
+  ],
+  "hybrid": {
+    "budget": 1024,
+    "bm25_weight": 1.0,
+    "vector_weight": 1.0,
+    "lost_spans": 0,
+    "gained_spans": 0,
+    "packed": {
+      "mode": "hybrid_packed",
+      "status": "ok",
+      "question_count": 35,
+      "answerable_count": 31,
+      "ndcg_denominator": 31,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 4,
+      "unanswerable_returned": 4,
+      "mean_recall_at_k": 0.7419354838709677,
+      "mean_hit_at_k": 0.7741935483870968,
+      "mean_mrr": 0.5451612903225808,
+      "mean_ndcg_at_k": 0.5891950227128884,
+      "total_duplicate_slots": 0,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.6458333333333334,
+          "mean_ndcg_at_k": 0.7326691395183482
+        },
+        "concept": {
+          "count": 7,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.9047619047619049,
+          "mean_ndcg_at_k": 0.9285714285714286
+        },
+        "error_code": {
+          "count": 2,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.75,
+          "mean_ndcg_at_k": 0.8154648767857288
+        },
+        "identifier": {
+          "count": 5,
+          "mean_recall_at_k": 0.8,
+          "mean_hit_at_k": 0.8,
+          "mean_mrr": 0.4066666666666666,
+          "mean_ndcg_at_k": 0.5035565121611999
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.25,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.175,
+          "mean_ndcg_at_k": 0.15601263000095947
+        },
+        "paraphrase": {
+          "count": 5,
+          "mean_recall_at_k": 0.4,
+          "mean_hit_at_k": 0.4,
+          "mean_mrr": 0.25,
+          "mean_ndcg_at_k": 0.28613531161467864
+        },
+        "procedure": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.625,
+          "mean_ndcg_at_k": 0.6577324383928644
+        },
+        "unanswerable": {
+          "count": 4,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.03125
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.016393442
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031778056
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031544957
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.03175403
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.02662057
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031498015
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031544957
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031544957
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.03175403
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032266457
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032786883
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.028860029
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.38685280723454163,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032266457
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.23719771276929622,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.031746034
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.025746822
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.02345679
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.032522473
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null,
+          "duplicate_slots": 0,
+          "returned_count": 5,
+          "top_score": 0.030578898
+        }
+      ]
+    }
+  },
+  "corpus_fingerprint": "b997ee6c01fef5f6917d7cc3fcda1ff0aa89463be31a872bbd6d84695c85a4e6",
+  "questions_blake3": "d83b5e2b71c1bcf01a23ea3bc733b88e224c957e524e9a3e0a8e46ea23a6a947",
+  "keyword_index_bytes": 1860664,
+  "result_limit": 5,
+  "candidate_limit": 50
+}

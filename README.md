@@ -76,7 +76,7 @@ cargo test --locked --features embeddings --test embedding cuda_embeddings_match
 
 `cuda` requires the warm-up to execute CUDA kernels. `auto` warns and uses CPU if CUDA is unavailable. On CUDA memory exhaustion, batches are halved down to one. Only `auto` may switch to CPU at that point. Use the CPU-only runtime to exercise the `auto_falls_back_when_cuda_is_unavailable` integration test.
 
-Build, search and eval report the embedding device. `cuda+cpu` means ONNX ran kernels on both providers. `cuda+cpu-fallback` means some embeddings completed on CUDA before the encoder switched to CPU. Search and eval timing fields exclude encoder startup and the CUDA warm-up. Exact vector scoring runs on CPU with all device choices, and CPU and CUDA use the same snapshot format.
+Build, search and eval report the embedding device. `cuda+cpu` means ONNX ran kernels on both providers. `cuda+cpu-fallback` means some embeddings completed on CUDA before the encoder switched to CPU. Search and eval timing fields exclude encoder startup and the CUDA warm-up. Exact vector scoring runs on CPU with all device choices, and CPU and CUDA use the same snapshot format. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for Phase 3 CPU vs. CUDA measurements and `experiments/results/` for saved run records.
 
 ## Try weighted hybrid ranking
 

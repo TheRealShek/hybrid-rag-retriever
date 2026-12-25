@@ -204,7 +204,7 @@ Use reciprocal rank zero when no eligible span is completed within the recorded 
 
 Store one question per JSONL record with ID, split, category, origin, tenant, optional sources, question, answerability and graded evidence ranges keyed by source, path and revision. Reject missing revisions, invalid ranges, repeated labels, blank source IDs and answerable questions without eligible evidence. Keep evaluation data outside indexed roots. Verify a tiny hand-scored fixture before trusting the report.
 
-For the first keyword-only milestone, mark unavailable modes explicitly and run BM25 without loading ONNX. Once all three methods exist, a comparison requires all three to succeed. Support repeatable runs through `hrr eval --config`. Record the corpus and question set revisions, model, configuration, hardware and per-question results. Vary chunk size, overlap, context, candidate depth and fusion settings independently. Inspect individual regressions alongside aggregate scores.
+For the first keyword-only milestone, mark unavailable modes explicitly and run BM25 without loading ONNX. Once all three methods exist, a comparison requires all three to succeed. Support repeatable runs through `hrr eval --config`. Record the corpus and question set revisions, model, configuration, hardware and per-question results. Store compact, immutable run records under `experiments/results/{bench,eval}/<run-id>.json` (with `<UTC-timestamp>-<git-sha>-<tag>` IDs) and keep raw candidate dumps and scratch snapshots in gitignored `.hrr/runs/<run-id>/`. Summarize milestone baselines in [BENCHMARKS.md](BENCHMARKS.md). An optional future `hrr compare <run-a> <run-b>` CLI command may automate diffing run records and flagging >20% latency regressions. Vary chunk size, overlap, context, candidate depth and fusion settings independently. Inspect individual regressions alongside aggregate scores.
 
 With the `embeddings` feature enabled, an evaluation that requests `vector` or `hybrid` opens a prebuilt vector snapshot, defaulting to `vectors/` under the data directory. It rejects a stale snapshot and limits candidate depth to 50 per method per question. The comparison shares one SQLite read for evidence, ideal grades, and both index fingerprints. JSON reports the model, device, and vector snapshot fingerprint alongside the existing query-set and corpus metadata. Vector retrieval latency includes query embedding and ranking.
 
@@ -246,7 +246,7 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 - [x] Build a fresh vector snapshot from ingested chunks in bounded batches.
 - [x] Connect vector retrieval to CLI search with explicit snapshot builds and stale-snapshot rejection.
 - [x] Compare vector retrieval with BM25 on the same development questions.
-- [ ] **Done** when embeddings match reference vectors within tolerance, neighbors match a full sort and benchmarks identify the hardware actually used.
+- [x] **Done** when embeddings match reference vectors within tolerance, neighbors match a full sort and benchmarks identify the hardware actually used. (See [BENCHMARKS.md](BENCHMARKS.md) for the Phase 3 CPU vs. CUDA baseline.)
 
 ### Phase 4. Hybrid retrieval
 
