@@ -1,16 +1,17 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use super::vector::{
-    VectorEvalMetadata, evaluate_vector_questions, open_eval_vector, validate_candidate_depth,
+    VectorEvalMetadata, evaluate_preembedded_vector_questions, open_eval_vector,
+    validate_candidate_depth,
 };
 use super::{
     EvalConfig, EvalDataset, EvalError, EvalQuestion, ModeReport, RankedSpan, VectorEvalError,
-    VectorEvalReport, aggregate_mode_report, covered_ranges, evaluate_modes, is_source_allowed,
-    is_span_covered, open_bm25_snapshot, score_question, score_with_citations,
+    VectorEvalReport, aggregate_mode_report, count_duplicate_texts, covered_ranges, evaluate_modes,
+    is_source_allowed, is_span_covered, open_bm25_snapshot, score_question, score_with_citations,
 };
 use crate::search::{
     BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, HybridError, HybridRanking, HybridSearch,
@@ -118,13 +119,24 @@ pub fn run_eval_with_hybrid(
 
     // Keep inference outside SQLite transactions. Resolve every ranking against
     // one verified corpus read, then pack and score after releasing that read.
+    let needs_vector = config
+        .modes
+        .iter()
+        .any(|mode| mode == "vector");
     let mut rankings = Vec::with_capacity(
         dataset
             .questions
             .len(),
     );
+    let mut embedded = Vec::with_capacity(if needs_vector {
+        dataset
+            .questions
+            .len()
+    } else {
+        0
+    });
     for question in &dataset.questions {
-        let started = Instant::now();
+        let embed_started = Instant::now();
         let query = encoder
             .embed_query(&question.question)
             .map_err(|source| VectorEvalError::Query {
@@ -133,6 +145,8 @@ pub fn run_eval_with_hybrid(
                     .clone(),
                 source,
             })?;
+        let embed_time = embed_started.elapsed();
+        let rank_started = Instant::now();
         let sources: Vec<_> = question
             .sources
             .as_deref()
@@ -155,19 +169,18 @@ pub fn run_eval_with_hybrid(
                 .clone(),
             source,
         })?;
-        rankings.push((hits, started.elapsed()));
+        rankings.push((hits, embed_time + rank_started.elapsed()));
+        if needs_vector {
+            embedded.push((query, embed_time));
+        }
     }
     let resolved = resolve_rankings(config, &dataset, &fingerprint, rankings)?;
     let (raw, hybrid) = evaluate_packing(config, &dataset, &resolved, options)?;
 
     let mut reports = vec![raw];
-    if config
-        .modes
-        .iter()
-        .any(|mode| mode == "vector")
-    {
-        reports.push(evaluate_vector_questions(
-            config, &dataset, &vector, encoder,
+    if needs_vector {
+        reports.push(evaluate_preembedded_vector_questions(
+            config, &dataset, &vector, &embedded,
         )?);
     }
     Ok(HybridEvalReport {
@@ -249,20 +262,18 @@ fn evaluate_packing(
             .collect();
         let mut before = score_question(question, &candidates, grades, config.result_limit);
         before.latency_ms = milliseconds(ranking.retrieval_time);
-        let mut seen_text = HashSet::new();
-        before.duplicate_slots = ranking
-            .search
-            .passages
-            .iter()
-            .take(config.result_limit)
-            .filter(|passage| {
-                !seen_text.insert(
+        before.duplicate_slots = count_duplicate_texts(
+            ranking
+                .search
+                .passages
+                .iter()
+                .take(config.result_limit)
+                .map(|passage| {
                     passage
                         .text
-                        .as_str(),
-                )
-            })
-            .count();
+                        .as_str()
+                }),
+        );
 
         let started = Instant::now();
         let packed = ranking
@@ -270,7 +281,7 @@ fn evaluate_packing(
             .pack_with_tokenizer(&tokenizer, config.result_limit, options.budget)?;
         let packed_time = ranking.retrieval_time + ranking.resolve_time + started.elapsed();
 
-        let (primaries, aliases) = packed_spans(&packed);
+        let (primaries, aliases) = packed_spans(&packed, &ranking.search);
         let mut after =
             score_with_citations(question, &primaries, &aliases, grades, config.result_limit);
         after.latency_ms = milliseconds(packed_time);
@@ -334,7 +345,25 @@ fn ranked_span(location: &ChunkLocation, score: f64) -> RankedSpan {
     }
 }
 
-fn packed_spans(packed: &PackedContext<'_>) -> (Vec<RankedSpan>, Vec<Vec<RankedSpan>>) {
+fn packed_spans(
+    packed: &PackedContext<'_>,
+    search: &HybridSearch,
+) -> (Vec<RankedSpan>, Vec<Vec<RankedSpan>>) {
+    let score_by_location: HashMap<_, f64> = search
+        .passages
+        .iter()
+        .map(|passage| {
+            (
+                passage
+                    .hit
+                    .location
+                    .borrowed(),
+                passage
+                    .hit
+                    .score,
+            )
+        })
+        .collect();
     packed
         .passages
         .iter()
@@ -347,7 +376,13 @@ fn packed_spans(packed: &PackedContext<'_>) -> (Vec<RankedSpan>, Vec<Vec<RankedS
                 .citations
                 .iter()
                 .skip(1)
-                .map(|location| ranked_span(location, hit.score))
+                .map(|location| {
+                    let score = score_by_location
+                        .get(&location.borrowed())
+                        .copied()
+                        .unwrap_or(hit.score);
+                    ranked_span(location, score)
+                })
                 .collect();
             (primary, alternate_citations)
         })
@@ -430,5 +465,43 @@ mod tests {
             evidence_changes(&question, &before, &after, &aliases),
             (1, 1)
         );
+    }
+
+    #[test]
+    fn packed_spans_keep_each_alternate_citations_fused_score() {
+        use crate::search::{FusedHit, HybridPassage};
+        let make_passage = |path: &str, score: f64| HybridPassage {
+            hit: FusedHit {
+                location: ChunkLocation {
+                    tenant_id: "ws".into(),
+                    source_id: "docs".into(),
+                    relative_path: path.into(),
+                    revision: [0x11; 32],
+                    start_byte: 0,
+                    end_byte: 10,
+                },
+                bm25_rank: Some(1),
+                vector_rank: Some(1),
+                score,
+            },
+            text: "same text".into(),
+        };
+        let search = HybridSearch {
+            passages: vec![
+                make_passage("primary.md", 0.032),
+                make_passage("alternate.md", 0.016),
+            ],
+            keyword_time: Duration::ZERO,
+            vector_time: Duration::ZERO,
+            fusion_time: Duration::ZERO,
+        };
+        let packed = search
+            .pack(5, 64)
+            .unwrap();
+        let (primaries, aliases) = packed_spans(&packed, &search);
+        assert_eq!(primaries.len(), 1);
+        assert_eq!(aliases[0].len(), 1);
+        assert!((primaries[0].score - 0.032_f32).abs() < 1e-6);
+        assert!((aliases[0][0].score - 0.016_f32).abs() < 1e-6);
     }
 }

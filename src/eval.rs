@@ -20,7 +20,7 @@ use std::time::Instant;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-use crate::corpus::{corpus_fingerprint, open_for_read};
+use crate::corpus::{self, corpus_fingerprint, open_for_read};
 use crate::search::{
     IndexSnapshot, KeywordError, KeywordIndex, build_and_open_snapshot, open_snapshot,
 };
@@ -42,6 +42,8 @@ pub enum EvalError {
     },
     #[error("SQLite: {0}")]
     Database(#[from] rusqlite::Error),
+    #[error("reading corpus text: {0}")]
+    CorpusRead(#[from] corpus::CorpusReadError),
     #[error("{0}")]
     Keyword(#[from] KeywordError),
     #[error("corpus changed during evaluation; rerun hrr eval")]
@@ -256,9 +258,10 @@ type RangeMap<'a> = HashMap<DocRevisionKey<'a>, Vec<(usize, usize)>>;
 /// # Errors
 ///
 /// Returns an error if the file cannot be read, any line fails JSON parsing, or any
-/// question violates the schema rules in `docs/SPEC.md` (duplicate ID, missing revision,
-/// invalid range, repeated label, empty explicit sources, or answerable without in-scope
-/// evidence with grade >= 2).
+/// question violates the schema rules in `docs/SPEC.md` (duplicate ID or question text,
+/// blank category/origin, duplicate source filter, missing revision, invalid range,
+/// repeated label, empty explicit sources, evidence on an unanswerable question,
+/// cross-split document overlap, or answerable without in-scope evidence with grade >= 2).
 pub fn load_questions(path: &Path) -> Result<Vec<EvalQuestion>, EvalError> {
     let content = fs::read_to_string(path)?;
     parse_questions_str(&content)
@@ -267,6 +270,8 @@ pub fn load_questions(path: &Path) -> Result<Vec<EvalQuestion>, EvalError> {
 fn parse_questions_str(content: &str) -> Result<Vec<EvalQuestion>, EvalError> {
     let mut questions = Vec::new();
     let mut seen_ids = HashSet::new();
+    let mut seen_texts = HashSet::new();
+    let mut doc_splits: HashMap<(String, String, String), String> = HashMap::new();
 
     for (line_index, line) in content
         .lines()
@@ -290,7 +295,13 @@ fn parse_questions_str(content: &str) -> Result<Vec<EvalQuestion>, EvalError> {
                 .revision
                 .to_ascii_lowercase();
         }
-        validate_question(&question, &mut seen_ids, line_number)?;
+        validate_question(
+            &question,
+            &mut seen_ids,
+            &mut seen_texts,
+            &mut doc_splits,
+            line_number,
+        )?;
         questions.push(question);
     }
 
@@ -300,6 +311,8 @@ fn parse_questions_str(content: &str) -> Result<Vec<EvalQuestion>, EvalError> {
 fn validate_question(
     question: &EvalQuestion,
     seen_ids: &mut HashSet<String>,
+    seen_texts: &mut HashSet<String>,
+    doc_splits: &mut HashMap<(String, String, String), String>,
     line: usize,
 ) -> Result<(), EvalError> {
     let invalid = |msg: String| EvalError::InvalidInput(format!("line {line}: {msg}"));
@@ -329,32 +342,65 @@ fn validate_question(
         )));
     }
     if question
+        .category
+        .trim()
+        .is_empty()
+    {
+        return Err(invalid("category must not be blank".into()));
+    }
+    if question
+        .origin
+        .trim()
+        .is_empty()
+    {
+        return Err(invalid("origin must not be blank".into()));
+    }
+    if question
         .tenant
         .trim()
         .is_empty()
     {
         return Err(invalid("tenant must not be blank".into()));
     }
-    if question
+    let normalized_text = question
         .question
         .trim()
-        .is_empty()
-    {
+        .to_lowercase();
+    if normalized_text.is_empty() {
         return Err(invalid("question text must not be blank".into()));
+    }
+    if !seen_texts.insert(normalized_text) {
+        return Err(invalid(format!(
+            "duplicate question text for {:?}",
+            question.id
+        )));
     }
     if matches!(&question.sources, Some(list) if list.is_empty()) {
         return Err(invalid("explicit sources list must not be empty".into()));
     }
-    if let Some(sources) = &question.sources
-        && sources
-            .iter()
-            .any(|source| {
-                source
-                    .trim()
-                    .is_empty()
-            })
+    if let Some(sources) = &question.sources {
+        let mut seen_sources = HashSet::new();
+        for source in sources {
+            if source
+                .trim()
+                .is_empty()
+            {
+                return Err(invalid("source IDs must not be blank".into()));
+            }
+            if !seen_sources.insert(source.as_str()) {
+                return Err(invalid(format!("duplicate source filter {source:?}")));
+            }
+        }
+    }
+    if !question.answerable
+        && !question
+            .evidence
+            .is_empty()
     {
-        return Err(invalid("source IDs must not be blank".into()));
+        return Err(invalid(format!(
+            "unanswerable question {:?} must not include evidence spans",
+            question.id
+        )));
     }
 
     let mut seen_labels = HashSet::new();
@@ -404,6 +450,34 @@ fn validate_question(
                 "duplicate evidence label {}/{}:{}..{}",
                 span.source, span.path, span.start_byte, span.end_byte
             )));
+        }
+        let doc_key = (
+            question
+                .tenant
+                .clone(),
+            span.source
+                .clone(),
+            span.path
+                .clone(),
+        );
+        match doc_splits.entry(doc_key) {
+            std::collections::hash_map::Entry::Occupied(existing) => {
+                if existing.get() != &question.split {
+                    let (tenant, source, path) = existing.key();
+                    return Err(invalid(format!(
+                        "cross-split document overlap for {tenant}/{source}/{path} ({} vs {})",
+                        existing.get(),
+                        question.split
+                    )));
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(
+                    question
+                        .split
+                        .clone(),
+                );
+            }
         }
         if span.grade >= 2 && is_source_allowed(question, &span.source) {
             has_in_scope_eligible = true;
@@ -497,6 +571,9 @@ fn is_valid_blake3_hex(value: &str) -> bool {
 /// Score one question against its ranked candidate list and the eligible corpus chunk
 /// grades (used to compute ideal DCG for nDCG@k). Only evidence inside `question.sources`
 /// participates in Recall@k, Hit@k, MRR, and nDCG@k.
+///
+/// Without passage text, `duplicate_slots` counts repeated chunk locations. Full eval
+/// runners overwrite it using exact passage text via `populate_text_duplicate_slots`.
 pub fn score_question(
     question: &EvalQuestion,
     candidates: &[RankedSpan],
@@ -752,6 +829,96 @@ fn compute_ideal_dcg(corpus_chunk_grades: &[u8], limit: usize) -> f64 {
     idcg
 }
 
+fn count_duplicate_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> usize {
+    let mut seen = HashSet::new();
+    texts
+        .into_iter()
+        .filter(|text| !seen.insert(*text))
+        .count()
+}
+
+/// Replace location-based `duplicate_slots` with repeated exact-text counts in the top
+/// `result_limit` hits so BM25, vector, and hybrid evals follow the same definition.
+fn populate_text_duplicate_slots(
+    data_dir: &Path,
+    dataset: &EvalDataset,
+    reports: &mut [QuestionMetrics],
+    result_limit: usize,
+) -> Result<(), EvalError> {
+    let total_hits: usize = reports
+        .iter()
+        .map(|metrics| {
+            metrics
+                .candidates
+                .len()
+                .min(result_limit)
+        })
+        .sum();
+    if total_hits == 0 {
+        return Ok(());
+    }
+
+    let mut locations = Vec::with_capacity(total_hits);
+    for (question, metrics) in dataset
+        .questions
+        .iter()
+        .zip(reports.iter())
+    {
+        for hit in metrics
+            .candidates
+            .iter()
+            .take(result_limit)
+        {
+            let revision = hit
+                .revision
+                .parse::<blake3::Hash>()
+                .map_err(|_| {
+                    EvalError::InvalidInput(format!(
+                        "invalid candidate revision {:?} for question {:?}",
+                        hit.revision, question.id
+                    ))
+                })?;
+            locations.push(corpus::ChunkLocation {
+                tenant_id: question
+                    .tenant
+                    .as_str(),
+                source_id: hit
+                    .source
+                    .as_str(),
+                relative_path: hit
+                    .path
+                    .as_str(),
+                revision: *revision.as_bytes(),
+                start_byte: hit.start_byte,
+                end_byte: hit.end_byte,
+            });
+        }
+    }
+
+    let mut connection = corpus::open_for_read(data_dir)?;
+    let transaction = connection.transaction()?;
+    if corpus::corpus_fingerprint(&transaction)? != dataset.corpus_digest {
+        return Err(EvalError::ConcurrentUpdate);
+    }
+
+    let texts = corpus::load_chunk_texts_from(&transaction, locations)?;
+    let mut offset = 0;
+    for metrics in reports {
+        let count = metrics
+            .candidates
+            .len()
+            .min(result_limit);
+        metrics.duplicate_slots = count_duplicate_texts(
+            texts[offset..offset + count]
+                .iter()
+                .map(String::as_str),
+        );
+        offset += count;
+    }
+
+    Ok(())
+}
+
 fn count_duplicate_slots(hits: &[RankedSpan]) -> usize {
     let mut seen = HashSet::new();
     let mut duplicates = 0;
@@ -898,7 +1065,13 @@ fn evaluate_modes(
         };
         keyword_index_bytes = Some(snapshot.dir_bytes);
 
-        let per_question = evaluate_bm25_questions(&snapshot.index, &dataset, config)?;
+        let mut per_question = evaluate_bm25_questions(&snapshot.index, &dataset, config)?;
+        populate_text_duplicate_slots(
+            &config.data_dir,
+            &dataset,
+            &mut per_question,
+            config.result_limit,
+        )?;
         mode_reports.push(aggregate_mode_report("bm25", per_question));
     }
 

@@ -224,6 +224,42 @@ fn validation_rejects_malformed_questions_and_unknown_fields() {
                 r#"{{"id":"q1","split":"dev","category":"c","origin":"m","tenant":"t","sources":["allowed"],"question":"?","answerable":true,"evidence":[{{"source":"other","path":"p.md","revision":"{valid_rev}","start_byte":0,"end_byte":5,"grade":3}}]}}"#
             ),
         ),
+        (
+            "blank_category",
+            r#"{"id":"q1","split":"dev","category":"  ","origin":"m","tenant":"t","question":"?","answerable":false,"evidence":[]}"#
+                .to_owned(),
+        ),
+        (
+            "blank_origin",
+            r#"{"id":"q1","split":"dev","category":"c","origin":"","tenant":"t","question":"?","answerable":false,"evidence":[]}"#
+                .to_owned(),
+        ),
+        (
+            "dup_source_filter",
+            r#"{"id":"q1","split":"dev","category":"c","origin":"m","tenant":"t","sources":["a","a"],"question":"?","answerable":false,"evidence":[]}"#
+                .to_owned(),
+        ),
+        (
+            "unanswerable_with_evidence",
+            format!(
+                r#"{{"id":"q1","split":"dev","category":"c","origin":"m","tenant":"t","question":"?","answerable":false,"evidence":[{{"source":"s","path":"p.md","revision":"{valid_rev}","start_byte":0,"end_byte":5,"grade":1}}]}}"#
+            ),
+        ),
+        (
+            "dup_question_text",
+            format!(
+                "{}\n{}",
+                r#"{"id":"q1","split":"dev","category":"c","origin":"m","tenant":"t","question":"How does X work?","answerable":false,"evidence":[]}"#,
+                r#"{"id":"q2","split":"dev","category":"c","origin":"m","tenant":"t","question":"  how does x work?  ","answerable":false,"evidence":[]}"#
+            ),
+        ),
+        (
+            "cross_split_doc_overlap",
+            format!(
+                r#"{{"id":"q1","split":"dev","category":"c","origin":"m","tenant":"t","question":"First?","answerable":true,"evidence":[{{"source":"s","path":"p.md","revision":"{valid_rev}","start_byte":0,"end_byte":5,"grade":3}}]}}
+{{"id":"q2","split":"held_out","category":"c","origin":"m","tenant":"t","question":"Second?","answerable":true,"evidence":[{{"source":"s","path":"p.md","revision":"{valid_rev}","start_byte":6,"end_byte":10,"grade":3}}]}}"#,
+            ),
+        ),
     ];
 
     for (name, line) in cases {
@@ -495,6 +531,74 @@ fn run_eval_marks_unavailable_modes_and_scores_unanswerable_separately() {
     assert_eq!(report.modes[0].mean_ndcg_at_k, 1.0);
     assert_eq!(report.modes[1].status, "unavailable");
     assert_eq!(report.modes[2].status, "unavailable");
+
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn bm25_eval_counts_repeated_exact_text_across_sources_as_duplicate_slots() {
+    let fixture = temp_fixture("eval-bm25-dups");
+    let first_dir = fixture.join("first");
+    let second_dir = fixture.join("second");
+    let data = fixture.join("data");
+    fs::create_dir_all(&first_dir).unwrap();
+    fs::create_dir_all(&second_dir).unwrap();
+    let body = "# Shared\n\nIdentical passage text across two sources.\n";
+    fs::write(first_dir.join("doc.md"), body).unwrap();
+    fs::write(second_dir.join("copy.md"), body).unwrap();
+    ingest(&first_dir, "ws-a", "src-a", &data).unwrap();
+    ingest(&second_dir, "ws-a", "src-b", &data).unwrap();
+
+    let rev_hex = blake3::hash(body.as_bytes())
+        .to_hex()
+        .to_string();
+    let start = body
+        .find("Identical")
+        .unwrap();
+    let end = body
+        .find("sources.")
+        .unwrap()
+        + "sources.".len();
+    let questions_path = fixture.join("questions.jsonl");
+    fs::write(
+        &questions_path,
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "id": "dup",
+                "split": "dev",
+                "category": "concept",
+                "origin": "manual",
+                "tenant": "ws-a",
+                "sources": ["src-a", "src-b"],
+                "question": "identical passage text",
+                "answerable": true,
+                "evidence": [{
+                    "source": "src-a",
+                    "path": "doc.md",
+                    "revision": rev_hex,
+                    "start_byte": start,
+                    "end_byte": end,
+                    "grade": 3
+                }]
+            })
+        ),
+    )
+    .unwrap();
+    let config_path = fixture.join("eval.toml");
+    fs::write(
+        &config_path,
+        format!(
+            "questions_path = {:?}\ndata_dir = {:?}\nmodes = ['bm25']\nsplit = 'dev'\nresult_limit = 2\n",
+            questions_path, data
+        ),
+    )
+    .unwrap();
+
+    let report = run_eval(&EvalConfig::from_file(&config_path).unwrap()).unwrap();
+    assert_eq!(report.modes[0].per_question[0].returned_count, 2);
+    assert_eq!(report.modes[0].per_question[0].duplicate_slots, 1);
+    assert_eq!(report.modes[0].total_duplicate_slots, 1);
 
     fs::remove_dir_all(fixture).unwrap();
 }
