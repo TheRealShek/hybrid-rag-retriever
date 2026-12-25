@@ -1,0 +1,3699 @@
+{
+  "schema_version": 1,
+  "run_id": "20261225T0512Z-e251035-p4-chunk-512",
+  "timestamp_utc": "2026-12-25T05:14:13+00:00",
+  "git_sha": "e251035",
+  "dirty": true,
+  "kind": "eval",
+  "phase": "p4",
+  "sweep": "chunk_size",
+  "tags": [
+    "release",
+    "dev",
+    "p4-chunks",
+    "p4-chunk-512",
+    "cuda+cpu"
+  ],
+  "max_tokens": 512,
+  "chunks": 8000,
+  "ingest_s": 8.03,
+  "vector_build_s": 43.63,
+  "vector_snapshot_bytes": 13930496,
+  "keyword_index_bytes": 1577157,
+  "split": "dev",
+  "corpus_fingerprint": "95d1aaaeafdbd44e9e9a1306f471746be64107e37a7faff093ed193bbd84a592",
+  "questions_blake3": "49579a49f5f75d152b86b8a4670264da588b164aa689e11b43a2c9caba16ee2a",
+  "candidate_limit": 50,
+  "result_limit": 5,
+  "bm25_weight": 1.0,
+  "vector_weight": 1.0,
+  "rrf_k": 60.0,
+  "budget": 1024,
+  "device_actual": "cuda+cpu",
+  "modes": [
+    {
+      "mode": "bm25",
+      "status": "ok",
+      "question_count": 105,
+      "answerable_count": 93,
+      "ndcg_denominator": 93,
+      "ndcg_excluded_zero_ideal": 0,
+      "mean_recall_at_k": 0.5483870967741935,
+      "mean_hit_at_k": 0.5698924731182796,
+      "mean_mrr": 0.4465555531715361,
+      "mean_ndcg_at_k": 0.44357256064238587,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 0.229436,
+      "p95_latency_ms": 0.349013,
+      "by_category": {
+        "comparison": {
+          "count": 11,
+          "mean_recall_at_k": 0.5454545454545454,
+          "mean_hit_at_k": 0.5454545454545454,
+          "mean_mrr": 0.403826347943995,
+          "mean_ndcg_at_k": 0.41469148287680463
+        },
+        "concept": {
+          "count": 20,
+          "mean_recall_at_k": 0.7,
+          "mean_hit_at_k": 0.7,
+          "mean_mrr": 0.5059722222222222,
+          "mean_ndcg_at_k": 0.5355159313011154
+        },
+        "error_code": {
+          "count": 9,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.8888888888888888,
+          "mean_ndcg_at_k": 0.9179843896825461
+        },
+        "identifier": {
+          "count": 16,
+          "mean_recall_at_k": 0.5625,
+          "mean_hit_at_k": 0.5625,
+          "mean_mrr": 0.5305431547619048,
+          "mean_ndcg_at_k": 0.501111410050375
+        },
+        "multi_passage": {
+          "count": 10,
+          "mean_recall_at_k": 0.2,
+          "mean_hit_at_k": 0.4,
+          "mean_mrr": 0.3165966386554622,
+          "mean_ndcg_at_k": 0.18772153153380494
+        },
+        "paraphrase": {
+          "count": 16,
+          "mean_recall_at_k": 0.25,
+          "mean_hit_at_k": 0.25,
+          "mean_mrr": 0.15848109578759734,
+          "mean_ndcg_at_k": 0.16010039447780317
+        },
+        "procedure": {
+          "count": 11,
+          "mean_recall_at_k": 0.6363636363636364,
+          "mean_hit_at_k": 0.6363636363636364,
+          "mean_mrr": 0.4343434343434343,
+          "mean_ndcg_at_k": 0.4783508642857196
+        },
+        "unanswerable": {
+          "count": 12,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0625,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07142857142857142,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05263157894736842,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.058823529411764705,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-36",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-37",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-38",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-39",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-40",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-41",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-42",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-43",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-44",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05555555555555555,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-45",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-46",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-47",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-48",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-49",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-50",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-51",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-52",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-53",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-54",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-55",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-56",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-57",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-58",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-59",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-60",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-61",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-62",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-63",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-64",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-65",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-66",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-67",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-68",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.09090909090909091,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-69",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.058823529411764705,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-70",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-71",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-72",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.03571428571428571,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-73",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-74",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-75",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-76",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-77",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-78",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-79",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.037037037037037035,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-80",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-81",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.029411764705882353,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-82",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-83",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-84",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.02564102564102564,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-85",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-86",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-87",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-88",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-89",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-90",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-91",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-92",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "dev-93",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "dev-94",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-95",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.2640681225725909
+        },
+        {
+          "id": "dev-96",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-97",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07142857142857142,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-98",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-99",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-100",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-101",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-102",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-103",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-104",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-105",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    },
+    {
+      "mode": "vector",
+      "status": "ok",
+      "question_count": 105,
+      "answerable_count": 93,
+      "ndcg_denominator": 93,
+      "ndcg_excluded_zero_ideal": 0,
+      "mean_recall_at_k": 0.6021505376344086,
+      "mean_hit_at_k": 0.6129032258064516,
+      "mean_mrr": 0.44315631129770267,
+      "mean_ndcg_at_k": 0.46703106322070415,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 2.173988,
+      "p95_latency_ms": 3.325465,
+      "by_category": {
+        "comparison": {
+          "count": 11,
+          "mean_recall_at_k": 0.6363636363636364,
+          "mean_hit_at_k": 0.6363636363636364,
+          "mean_mrr": 0.5447639083683964,
+          "mean_ndcg_at_k": 0.5454545454545454
+        },
+        "concept": {
+          "count": 20,
+          "mean_recall_at_k": 0.95,
+          "mean_hit_at_k": 0.95,
+          "mean_mrr": 0.7125000000000001,
+          "mean_ndcg_at_k": 0.7727197786179613
+        },
+        "error_code": {
+          "count": 9,
+          "mean_recall_at_k": 0.2222222222222222,
+          "mean_hit_at_k": 0.2222222222222222,
+          "mean_mrr": 0.0470899470899471,
+          "mean_ndcg_at_k": 0.0859672904965648
+        },
+        "identifier": {
+          "count": 16,
+          "mean_recall_at_k": 0.875,
+          "mean_hit_at_k": 0.875,
+          "mean_mrr": 0.6453125,
+          "mean_ndcg_at_k": 0.6963121990059813
+        },
+        "multi_passage": {
+          "count": 10,
+          "mean_recall_at_k": 0.2,
+          "mean_hit_at_k": 0.3,
+          "mean_mrr": 0.2254335016835017,
+          "mean_ndcg_at_k": 0.16240505200038377
+        },
+        "paraphrase": {
+          "count": 16,
+          "mean_recall_at_k": 0.3125,
+          "mean_hit_at_k": 0.3125,
+          "mean_mrr": 0.15436507936507937,
+          "mean_ndcg_at_k": 0.17176287021133296
+        },
+        "procedure": {
+          "count": 11,
+          "mean_recall_at_k": 0.6363636363636364,
+          "mean_hit_at_k": 0.6363636363636364,
+          "mean_mrr": 0.4998316498316498,
+          "mean_ndcg_at_k": 0.5175032786560281
+        },
+        "unanswerable": {
+          "count": 12,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.027777777777777776,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.09090909090909091,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0625,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-36",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-37",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-38",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-39",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-40",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-41",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-42",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-43",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-44",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-45",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-46",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-47",
+          "category": "error_code",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.023809523809523808,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-48",
+          "category": "error_code",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-49",
+          "category": "error_code",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-50",
+          "category": "error_code",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-51",
+          "category": "error_code",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-52",
+          "category": "error_code",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-53",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-54",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-55",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-56",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-57",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-58",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-59",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-60",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-61",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-62",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-63",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-64",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714574
+        },
+        {
+          "id": "dev-65",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-66",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-67",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-68",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-69",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-70",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-71",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-72",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-73",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-74",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-75",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.047619047619047616,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-76",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-77",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-78",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-79",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-80",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-81",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-82",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-83",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.043478260869565216,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-84",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.03225806451612903,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-85",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-86",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-87",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-88",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-89",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.037037037037037035,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-90",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-91",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-92",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.23719771276929622
+        },
+        {
+          "id": "dev-93",
+          "category": "multi_passage",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-94",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-95",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.037037037037037035,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-96",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-97",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.027777777777777776,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-98",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-99",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-100",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-101",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-102",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-103",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-104",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-105",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    },
+    {
+      "mode": "hybrid",
+      "status": "ok",
+      "question_count": 105,
+      "answerable_count": 93,
+      "ndcg_denominator": 93,
+      "ndcg_excluded_zero_ideal": 0,
+      "mean_recall_at_k": 0.6720430107526881,
+      "mean_hit_at_k": 0.6881720430107527,
+      "mean_mrr": 0.5097455868408398,
+      "mean_ndcg_at_k": 0.5314432875868351,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 2.46759,
+      "p95_latency_ms": 3.826649,
+      "by_category": {
+        "comparison": {
+          "count": 11,
+          "mean_recall_at_k": 0.6363636363636364,
+          "mean_hit_at_k": 0.6363636363636364,
+          "mean_mrr": 0.5089866274076799,
+          "mean_ndcg_at_k": 0.523805409740265
+        },
+        "concept": {
+          "count": 20,
+          "mean_recall_at_k": 0.9,
+          "mean_hit_at_k": 0.9,
+          "mean_mrr": 0.7138888888888889,
+          "mean_ndcg_at_k": 0.7561606311644852
+        },
+        "error_code": {
+          "count": 9,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.6203703703703705,
+          "mean_ndcg_at_k": 0.7171550635954693
+        },
+        "identifier": {
+          "count": 16,
+          "mean_recall_at_k": 0.8125,
+          "mean_hit_at_k": 0.8125,
+          "mean_mrr": 0.6790674603174602,
+          "mean_ndcg_at_k": 0.6971655479910805
+        },
+        "multi_passage": {
+          "count": 10,
+          "mean_recall_at_k": 0.25,
+          "mean_hit_at_k": 0.4,
+          "mean_mrr": 0.23057387972680324,
+          "mean_ndcg_at_k": 0.1658184337259371
+        },
+        "paraphrase": {
+          "count": 16,
+          "mean_recall_at_k": 0.3125,
+          "mean_hit_at_k": 0.3125,
+          "mean_mrr": 0.20395844868955335,
+          "mean_ndcg_at_k": 0.19953350407601927
+        },
+        "procedure": {
+          "count": 11,
+          "mean_recall_at_k": 0.7272727272727273,
+          "mean_hit_at_k": 0.7272727272727273,
+          "mean_mrr": 0.5011111111111112,
+          "mean_ndcg_at_k": 0.55267171567735
+        },
+        "unanswerable": {
+          "count": 12,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.04,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.034482758620689655,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.23719771276929622
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.5012658353418871
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-36",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-37",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-38",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-39",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-40",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-41",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05555555555555555,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-42",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-43",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-44",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-45",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-46",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-47",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-48",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-49",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-50",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-51",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-52",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-53",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-54",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-55",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-56",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-57",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-58",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-59",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-60",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-61",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-62",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-63",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-64",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-65",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-66",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-67",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-68",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-69",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-70",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-71",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-72",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-73",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-74",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05555555555555555,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-75",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.023255813953488372,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-76",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-77",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-78",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-79",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-80",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-81",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05263157894736842,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-82",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-83",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07692307692307693,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-84",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05263157894736842,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-85",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-86",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-87",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-88",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-89",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.022222222222222223,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-90",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-91",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-92",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.3065735963827292
+        },
+        {
+          "id": "dev-93",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "dev-94",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.043478260869565216,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-95",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-96",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-97",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-98",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-99",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-100",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-101",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-102",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-103",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-104",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-105",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    }
+  ],
+  "hybrid": {
+    "lost_spans": 5,
+    "gained_spans": 0,
+    "packed": {
+      "mode": "hybrid_packed",
+      "status": "ok",
+      "question_count": 105,
+      "answerable_count": 93,
+      "ndcg_denominator": 93,
+      "ndcg_excluded_zero_ideal": 0,
+      "mean_recall_at_k": 0.6344086021505376,
+      "mean_hit_at_k": 0.6451612903225806,
+      "mean_mrr": 0.47795698924731195,
+      "mean_ndcg_at_k": 0.5142409578636311,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 10.961237,
+      "p95_latency_ms": 103.00509,
+      "by_category": {
+        "comparison": {
+          "count": 11,
+          "mean_recall_at_k": 0.6363636363636364,
+          "mean_hit_at_k": 0.6363636363636364,
+          "mean_mrr": 0.4848484848484848,
+          "mean_ndcg_at_k": 0.523805409740265
+        },
+        "concept": {
+          "count": 20,
+          "mean_recall_at_k": 0.8,
+          "mean_hit_at_k": 0.8,
+          "mean_mrr": 0.6833333333333333,
+          "mean_ndcg_at_k": 0.7130929753571458
+        },
+        "error_code": {
+          "count": 9,
+          "mean_recall_at_k": 1.0,
+          "mean_hit_at_k": 1.0,
+          "mean_mrr": 0.6203703703703705,
+          "mean_ndcg_at_k": 0.7171550635954693
+        },
+        "identifier": {
+          "count": 16,
+          "mean_recall_at_k": 0.8125,
+          "mean_hit_at_k": 0.8125,
+          "mean_mrr": 0.65625,
+          "mean_ndcg_at_k": 0.6971655479910805
+        },
+        "multi_passage": {
+          "count": 10,
+          "mean_recall_at_k": 0.1,
+          "mean_hit_at_k": 0.2,
+          "mean_mrr": 0.13333333333333333,
+          "mean_ndcg_at_k": 0.09197207891481876
+        },
+        "paraphrase": {
+          "count": 16,
+          "mean_recall_at_k": 0.3125,
+          "mean_hit_at_k": 0.3125,
+          "mean_mrr": 0.16145833333333334,
+          "mean_ndcg_at_k": 0.19953350407601927
+        },
+        "procedure": {
+          "count": 11,
+          "mean_recall_at_k": 0.7272727272727273,
+          "mean_hit_at_k": 0.7272727272727273,
+          "mean_mrr": 0.4954545454545455,
+          "mean_ndcg_at_k": 0.55267171567735
+        },
+        "unanswerable": {
+          "count": 12,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "dev-01",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-02",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-03",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-04",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-05",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-06",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-07",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-08",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-09",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-10",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-11",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-12",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-13",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-14",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-15",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-16",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-17",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-18",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-19",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-20",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-21",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-22",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-23",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-24",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-25",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-26",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-27",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-28",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-29",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-30",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-31",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-32",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-33",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-34",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-35",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-36",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-37",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-38",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-39",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-40",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-41",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-42",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-43",
+          "category": "identifier",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-44",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-45",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-46",
+          "category": "identifier",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-47",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-48",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-49",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-50",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-51",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-52",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-53",
+          "category": "error_code",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-54",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-55",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-56",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-57",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-58",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-59",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-60",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-61",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-62",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-63",
+          "category": "concept",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-64",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-65",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-66",
+          "category": "concept",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-67",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-68",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-69",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-70",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-71",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-72",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-73",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-74",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-75",
+          "category": "paraphrase",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-76",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-77",
+          "category": "paraphrase",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-78",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-79",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-80",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "dev-81",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-82",
+          "category": "comparison",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-83",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-84",
+          "category": "comparison",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-85",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-86",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-87",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "dev-88",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "dev-89",
+          "category": "procedure",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-90",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "dev-91",
+          "category": "procedure",
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "dev-92",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.3065735963827292
+        },
+        {
+          "id": "dev-93",
+          "category": "multi_passage",
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "dev-94",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-95",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-96",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-97",
+          "category": "multi_passage",
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "dev-98",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-99",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-100",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-101",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-102",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-103",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-104",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "dev-105",
+          "category": "unanswerable",
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    }
+  }
+}

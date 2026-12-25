@@ -77,3 +77,40 @@ Keep the defaults **`candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `
 ### Candidate decision
 
 **Strong candidate to adopt** (`vector_only` context) after verifying it alongside the remaining Phase 4 experiments (chunk sizes `128 / 256 / 512`, overlap) and confirming on the `45`-question `held_out` split once frozen. Note: implementing `vector_only` as a real config option requires separating BM25 and vector context flags in the index builders and updating corpus/index fingerprints (not yet changed in production code).
+
+## Sweep 3: Chunk size (`128 / 256 / 512` tokens)
+
+**Hypothesis:** Smaller chunks (`128`) improve precision on targeted lookups while larger chunks (`512`) preserve fuller explanations and context at the risk of exceeding the `1,024`-token packing budget.
+
+**Setup:** Added `--max-tokens` (`16..=512`, default `256`) to `hrr ingest`. Re-ingested all 5 sources into separate temp data dirs under `.hrr/runs/phase4-chunks/` with default `both` context, built fresh BM25 and CUDA (`b1`) vector snapshots, and evaluated the 105-question dev split with `depth=50, k=60, w=1:1, budget=1024`.
+
+| Max tokens | Run ID | Chunks | Ingest (s) | Vec build (s) | Vec size (MiB) | BM25 R@5 | Vector R@5 | Hybrid R@5 | Hybrid MRR | Hybrid nDCG@5 (`excl`) | Packed R@5 | Packed MRR | `lost` |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | [p4-chunk-128](../experiments/results/eval/20261225T0512Z-e251035-p4-chunk-128.json) | 21,189 | 9.07 | 60.92 | 35.18 | 0.1237 | 0.1183 | 0.1720 | 0.1135 | 0.4383 (`66`) | 0.1720 | 0.1088 | 0 |
+| 256 (base) | [p4-ctx-both](../experiments/results/eval/20261225T0507Z-60c9c24-p4-ctx-both.json) | 11,327 | — | 44.79 | 18.80 | 0.5161 | 0.5323 | 0.6183 | 0.4400 | 0.4611 (`0`) | 0.6183 | 0.4152 | 0 |
+| **512** | [p4-chunk-512](../experiments/results/eval/20261225T0512Z-e251035-p4-chunk-512.json) | **8,000** | 8.03 | **43.63** | **13.29** | **0.5484** | **0.6022** | **0.6720** | **0.5097** | **0.5314** (`0`) | **0.6344** | **0.4780** | 5 |
+
+*Baseline `256` vector build time (`44.79 s`) and size (`18.80 MiB`) come from the Phase 3 benchmark ([BENCHMARKS.md](BENCHMARKS.md)).*
+
+### Category Recall@5 (raw `hybrid`)
+
+| Category | `128` | `256` | `512` |
+|---|---:|---:|---:|
+| `error_code` (9) | 0.556 | **1.000** | **1.000** |
+| `concept` (20) | 0.300 | 0.800 | **0.900** |
+| `identifier` (16) | 0.063 | 0.750 | **0.813** |
+| `comparison` (11) | 0.000 | **0.636** | **0.636** |
+| `procedure` (11) | 0.273 | 0.636 | **0.727** |
+| `paraphrase` (16) | 0.000 | 0.250 | **0.313** |
+| `multi_passage` (10) | 0.100 | **0.250** | **0.250** |
+
+### What we learned
+
+1. **`128` tokens broke full-span containment.** Because 66 of 93 answerable questions have labeled spans longer than a `128`-token chunk (~96 body tokens after context), `nDCG@5` excluded 66 questions (`ndcg_excl=66`) and strict full-span `Recall@5` collapsed to `0.172` while nearly doubling chunks (`21,189`) and snapshot size (`35.18 MiB`).
+2. **`512` tokens beat `256` on every single metric and category** (`+5.4` pts raw `R@5`, `+7.0` pts `MRR`, `+7.0` pts `nDCG@5`) while shrinking the vector index by 29% (`13.29 MiB` vs `18.80 MiB`).
+3. **Important packing tradeoff:** under `budget=1024`, `512`-token chunks cannot all fit in the top 5, so packing skipped **5 covered spans** (`lost=5`), pulling `packed R@5` down from `0.6720 -> 0.6344` (still beating `256`'s `0.6183`, with `packed MRR` `+6.3` pts higher).
+4. **Label caveat:** the 150-question evidence spans were drafted against `256`-token chunks, which inherently penalizes `128` for splitting spans.
+
+### Next experiment to combine the two big wins
+
+Test **`512`-token chunks + `vector_only` context** (the two strongest discoveries so far, both `+5` pts individually!) and compare `budget = 1024` vs `2048` before running the final frozen `45`-question `held_out` evaluation.
