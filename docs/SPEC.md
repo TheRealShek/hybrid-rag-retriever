@@ -253,7 +253,7 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 - [x] Fuse rankings with configurable weights, break ties deterministically, and explain each result’s contributing ranks.
 - [x] Deduplicate distinct occurrences of identical text among eligible candidates, enforce the hybrid token budget and explain token counts.
 - [x] Compare BM25, vector and hybrid retrieval on development questions and report evidence lost or gained during hybrid packing.
-- [ ] Compare chunk sizes, overlap, context, candidate depth and fusion settings. Optionally test semantic splitting and rejection thresholds. (Sweeps 1-4 recorded in [EXPERIMENTS.md](EXPERIMENTS.md); `512 + vector_only` hit `0.7258` dev Recall@5. Production `vector_only` flag, optional overlap test, and final held-out run remain.)
+- [x] Compare chunk sizes, overlap, context, candidate depth and fusion settings. Optionally test semantic splitting and rejection thresholds. (Sweeps 1-7 recorded in [EXPERIMENTS.md](EXPERIMENTS.md); winning config is `max_tokens=512, overlap=0, vector-only heading context, budget=2048, d=50, k=60, w=1:1` at `0.7258` dev Recall@5.)
 - [ ] **Done** when the frozen configuration passes budget and citation checks and the held-out report compares all three methods before and after packing.
 
 ### Phase 5. Updates and recovery

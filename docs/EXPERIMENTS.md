@@ -180,3 +180,28 @@ Do **not** enable a hard RRF rejection cutoff. Keep `vector` cosine thresholding
 ### Decision
 
 **Skip HTML-comment stripping.** Even after removing `1,089` comments across `214` documents, BM25 and hybrid had **0 wins and 0 losses** (vector alone flipped 1 question, `dev-79`: `0.6022 -> 0.6129`), and hybrid MRR/nDCG shifted by `< 0.002`. Not worth adding stripping complexity (revisit only if a future corpus has heavy HTML comment spam).
+
+## Sweep 7: Chunk overlap (`overlap = 0` vs `64` on `512`-token chunks)
+
+**Hypothesis:** Repeating up to `64` trailing prose tokens from the previous chunk inside the same section prevents boundary misses and helps `multi_passage` and same-file lookups.
+
+**Setup:** Added opt-in `--overlap-tokens` (`default = 0`, preserving the default `config_hash` when `0`) to `Chunker` and `hrr ingest`. Re-ingested all 5 sources with `--max-tokens 512 --overlap-tokens 64` (`8,000` chunks, **`4,059` overlapped pairs**, `15.06 s` ingest vs `8.03 s` at `0`), rebuilt the CUDA vector snapshot (`48.75 s` vs `43.31 s`), and evaluated both `vector_only` heading context and `both` at `budget=2048, depth=50, k=60, w=1:1`.
+
+| Config | Overlap | Run ID | BM25 R@5 | Vector R@5 | Hybrid R@5 | Hybrid H@5 | Hybrid MRR | Hybrid nDCG@5 | `paraphrase` | `multi_pass.` |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`512 + vector_only` ctx** | **0** | [p4-512-veconly-b2048](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-veconly-b2048.json) | **0.5430** | **0.6022** | **0.7258** | **0.7419** | 0.5031 | **0.5467** | **0.500** | **0.350** |
+| `512 + vector_only` ctx | 64 | [p4-512-ov64-veconly](../experiments/results/eval/20261225T0540Z-fc4cdd4-p4-512-ov64-veconly.json) | **0.5430** | 0.5699 | 0.6720 | 0.6882 | **0.5073** | 0.5321 | 0.438 | 0.250 |
+| **`512 + both` ctx** | **0** | [p4-512-both-b2048](../experiments/results/eval/20261225T0518Z-ca57ab5-p4-512-both-b2048.json) | **0.5484** | **0.6022** | **0.6720** | **0.6882** | **0.5097** | **0.5314** | 0.313 | **0.250** |
+| `512 + both` ctx | 64 | [p4-512-ov64-both](../experiments/results/eval/20261225T0540Z-fc4cdd4-p4-512-ov64-both.json) | 0.5376 | 0.5699 | 0.6559 | 0.6774 | 0.4871 | 0.5094 | 0.313 | 0.200 |
+
+### Decision
+
+**Keep `overlap_tokens = 0`.** Extending `4,059` consecutive chunks by up to `64` tokens slowed ingest (`8.0 -> 15.1 s`) and vector builds (`43.3 -> 48.8 s`), hurt standalone vector recall (`0.602 -> 0.570`), and dropped `512 + vector_only` hybrid Recall@5 by **`5.4` points** (`0.726 -> 0.672`), especially `multi_passage` (`0.35 -> 0.25`) and `paraphrase` (`0.50 -> 0.44`). Repeating tail text blurs adjacent chunk boundaries and lets neighboring slices crowd each other out.
+
+## Summary of frozen candidate configuration for production + `held_out`
+
+- `max_tokens = 512`, `overlap_tokens = 0`
+- Heading context: **vector only** (keep `Title > Heading` for BGE embeddings; index body text only in BM25)
+- `candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `vector_weight = 1.0`, `budget = 2048`
+- Keep raw HTML comments (no stripping), no hard RRF rejection cutoff
+- **Dev score:** Recall@5 **`0.7258`** (`+10.75` pts vs original `0.6183`), Hit@5 **`0.7419`**, MRR **`0.5031`** (`0.4903` packed), nDCG@5 **`0.5467`**, `0` lost spans, `-29%` vector snapshot size (`13.29 MiB` vs `18.80 MiB`).
