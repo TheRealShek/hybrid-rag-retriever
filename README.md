@@ -90,6 +90,8 @@ Each rank contributes `weight / (60 + rank)`, with ranks starting at 1. Both wei
 
 ## Compare BM25, vector, and hybrid retrieval
 
+`hrr ingest` also accepts `--max-tokens` (`16..=512`, default `256`), `--overlap-tokens` (default `0`), and `--no-keyword-context` (keeps heading context in SQLite for vector embeddings while indexing body text only in BM25; bound per `--data-dir`). See [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md) for the Phase 4 sweeps and 3-way `held_out` results (`512` tokens + `--no-keyword-context` beat default by `+6.4` pts Hybrid Recall@5 on `held_out`).
+
 With the baseline corpora ingested and a matching vector snapshot built, run:
 
 ```sh

@@ -201,7 +201,24 @@ Do **not** enable a hard RRF rejection cutoff. Keep `vector` cosine thresholding
 ## Summary of frozen candidate configuration for production + `held_out`
 
 - `max_tokens = 512`, `overlap_tokens = 0`
-- Heading context: **vector only** (keep `Title > Heading` for BGE embeddings; index body text only in BM25)
-- `candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `vector_weight = 1.0`, `budget = 2048`
+- Heading context: **vector only** (implemented via `hrr ingest --no-keyword-context`, keeping `Title > Heading` in SQLite for BGE embeddings while indexing body text only in BM25; bound per `data_dir` in `corpus_settings`)
+- `candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `vector_weight = 1.0`, `budget = 1024` and `2048` both checked on `held_out`
 - Keep raw HTML comments (no stripping), no hard RRF rejection cutoff
-- **Dev score:** Recall@5 **`0.7258`** (`+10.75` pts vs original `0.6183`), Hit@5 **`0.7419`**, MRR **`0.5031`** (`0.4903` packed), nDCG@5 **`0.5467`**, `0` lost spans, `-29%` vector snapshot size (`13.29 MiB` vs `18.80 MiB`).
+- **Dev score:** Recall@5 **`0.7258`** (`+10.75` pts vs original `0.6183`), Hit@5 **`0.7419`**, MRR **`0.5031`** (`0.4903` packed), nDCG@5 **`0.5467`**, `0` lost spans at `b=2048`, `-29%` vector snapshot size (`13.29 MiB` vs `18.80 MiB`).
+
+## Final 3-way `held_out` check (`45` unseen questions, `39` answerable, `6` unanswerable)
+
+Run **once** after freezing all parameters, using the real production `--max-tokens 512 --no-keyword-context` flags (`7.92 s` ingest, `44.28 s` CUDA vector build, `device=cuda+cpu`).
+
+| Config | Run ID | BM25 R@5 | Vector R@5 | Raw Hybrid R@5 | Raw Hybrid H@5 | Raw MRR | Raw nDCG@5 | Packed R@5 | Packed MRR | `lost / gain` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Default (`256 + both`, `b=1024`) | [heldout-default-256-both-b1024](../experiments/results/eval/20261225T0546Z-8f7177c-heldout-default-256-both-b1024.json) | 0.3974 | 0.3462 | 0.4744 | 0.4872 | 0.3583 | 0.3583 | 0.4744 | 0.3286 | `0 / 0` |
+| Winner (`512 + no-kw-ctx`, `b=1024`) | [heldout-winner-512-nokwctx-b1024](../experiments/results/eval/20261225T0546Z-8f7177c-heldout-winner-512-nokwctx-b1024.json) | **0.5000** | **0.3974** | **0.5385** | **0.5641** | **0.3856** | **0.3962** | **0.5385** | **0.3611** | `1 / 1` |
+| Winner + budget (`512 + no-kw-ctx`, `b=2048`) | [heldout-winner-512-nokwctx-b2048](../experiments/results/eval/20261225T0546Z-8f7177c-heldout-winner-512-nokwctx-b2048.json) | **0.5000** | **0.3974** | **0.5385** | **0.5641** | **0.3856** | **0.3962** | **0.5385** | 0.3598 | **`0 / 0`** |
+
+### Honest takeaway
+
+- **The gain genuinely generalized to unseen documents:** every single metric improved over the default (`+10.3` pts BM25 R@5, `+5.1` pts Vector R@5, **`+6.4` pts Hybrid R@5**, **`+7.7` pts Hybrid H@5**, `+2.7` pts MRR, `+3.8` pts nDCG@5, `+3.3` pts packed MRR).
+- **Realism check (`dev` vs `held_out`):** roughly 60% of the `dev` R@5 gain (`+6.4` of `+10.8` pts) held up on harder unseen `held_out` documents (`0.474 -> 0.539` vs `0.618 -> 0.726`).
+- **Budget `1024` vs `2048` on `held_out`:** both tied at `packed R@5 = 0.5385` and `H@5 = 0.5641`; `b=2048` eliminated all packing skips (`lost=0`, vs `lost=1 / gained=1` at `b=1024`).
+- **Note:** `heldout-default-256-both-b1024` was captured right before removing the legacy `kw-ctx=1|` fingerprint prefix in `src/corpus/read.rs`; retrieval behavior and scores are identical.

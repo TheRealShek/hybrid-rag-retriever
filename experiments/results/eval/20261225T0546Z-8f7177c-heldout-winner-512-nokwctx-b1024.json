@@ -1,0 +1,1963 @@
+{
+  "schema_version": 1,
+  "run_id": "20261225T0546Z-8f7177c-heldout-winner-512-nokwctx-b1024",
+  "timestamp_utc": "2026-12-25T05:46:45+00:00",
+  "git_sha": "8f7177c",
+  "dirty": true,
+  "kind": "eval",
+  "phase": "p4",
+  "sweep": "held_out_final",
+  "tags": [
+    "release",
+    "held_out",
+    "final",
+    "heldout-winner-512-nokwctx-b1024",
+    "cuda+cpu"
+  ],
+  "max_tokens": 512,
+  "keyword_context": false,
+  "budget": 1024,
+  "split": "held_out",
+  "corpus_fingerprint": "058cc76f214f971dff7069658abca49aacd6d3f7e377762560a710b5c186162c",
+  "questions_blake3": "49579a49f5f75d152b86b8a4670264da588b164aa689e11b43a2c9caba16ee2a",
+  "candidate_limit": 50,
+  "result_limit": 5,
+  "bm25_weight": 1.0,
+  "vector_weight": 1.0,
+  "rrf_k": 60.0,
+  "device_actual": "cuda+cpu",
+  "modes": [
+    {
+      "mode": "bm25",
+      "status": "ok",
+      "question_count": 45,
+      "answerable_count": 39,
+      "ndcg_denominator": 39,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 6,
+      "unanswerable_returned": 6,
+      "mean_recall_at_k": 0.5,
+      "mean_hit_at_k": 0.5128205128205128,
+      "mean_mrr": 0.3255541264853006,
+      "mean_ndcg_at_k": 0.3430091025679708,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 0.226138,
+      "p95_latency_ms": 0.325283,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.4708333333333333,
+          "mean_ndcg_at_k": 0.5327324383928644
+        },
+        "concept": {
+          "count": 8,
+          "mean_recall_at_k": 0.5,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.29910714285714285,
+          "mean_ndcg_at_k": 0.33656700815203855
+        },
+        "error_code": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.7857142857142857,
+          "mean_ndcg_at_k": 0.75
+        },
+        "identifier": {
+          "count": 8,
+          "mean_recall_at_k": 0.625,
+          "mean_hit_at_k": 0.625,
+          "mean_mrr": 0.2470238095238095,
+          "mean_ndcg_at_k": 0.32790157791121266
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.125,
+          "mean_hit_at_k": 0.25,
+          "mean_mrr": 0.2792307692307692,
+          "mean_ndcg_at_k": 0.1532867981913646
+        },
+        "paraphrase": {
+          "count": 6,
+          "mean_recall_at_k": 0.0,
+          "mean_hit_at_k": 0.0,
+          "mean_mrr": 0.03907496012759171,
+          "mean_ndcg_at_k": 0.0
+        },
+        "procedure": {
+          "count": 5,
+          "mean_recall_at_k": 0.8,
+          "mean_hit_at_k": 0.8,
+          "mean_mrr": 0.39,
+          "mean_ndcg_at_k": 0.4635058730615869
+        },
+        "unanswerable": {
+          "count": 6,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "hold-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-04",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-05",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-06",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-07",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.045454545454545456,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-08",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05263157894736842,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-09",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-10",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-11",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-12",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.04,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-13",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "hold-14",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-15",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-16",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-17",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-18",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-19",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-20",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-21",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-22",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.14285714285714285,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-23",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-24",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-25",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-26",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-27",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-28",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-29",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-30",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-31",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.045454545454545456,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-32",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-33",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.09090909090909091,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-34",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-35",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-36",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-37",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-38",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-39",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "hold-40",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-41",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07692307692307693,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-42",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-43",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-44",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-45",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    },
+    {
+      "mode": "vector",
+      "status": "ok",
+      "question_count": 45,
+      "answerable_count": 39,
+      "ndcg_denominator": 39,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 6,
+      "unanswerable_returned": 6,
+      "mean_recall_at_k": 0.3974358974358974,
+      "mean_hit_at_k": 0.4358974358974359,
+      "mean_mrr": 0.3220265125009791,
+      "mean_ndcg_at_k": 0.3089453811773775,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 2.5579180000000004,
+      "p95_latency_ms": 3.616028,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 0.5,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.3489583333333333,
+          "mean_ndcg_at_k": 0.375
+        },
+        "concept": {
+          "count": 8,
+          "mean_recall_at_k": 0.375,
+          "mean_hit_at_k": 0.375,
+          "mean_mrr": 0.33668408152734774,
+          "mean_ndcg_at_k": 0.3288662191964322
+        },
+        "error_code": {
+          "count": 4,
+          "mean_recall_at_k": 0.0,
+          "mean_hit_at_k": 0.0,
+          "mean_mrr": 0.0,
+          "mean_ndcg_at_k": 0.0
+        },
+        "identifier": {
+          "count": 8,
+          "mean_recall_at_k": 0.625,
+          "mean_hit_at_k": 0.625,
+          "mean_mrr": 0.46031746031746035,
+          "mean_ndcg_at_k": 0.48659865758929655
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.375,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.5913978494623656,
+          "mean_ndcg_at_k": 0.3832169954784115
+        },
+        "paraphrase": {
+          "count": 6,
+          "mean_recall_at_k": 0.16666666666666666,
+          "mean_hit_at_k": 0.16666666666666666,
+          "mean_mrr": 0.07489578322911657,
+          "mean_ndcg_at_k": 0.07177942634556551
+        },
+        "procedure": {
+          "count": 5,
+          "mean_recall_at_k": 0.6,
+          "mean_hit_at_k": 0.6,
+          "mean_mrr": 0.3944444444444445,
+          "mean_ndcg_at_k": 0.41232126232897015
+        },
+        "unanswerable": {
+          "count": 6,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "hold-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.1111111111111111,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-04",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-05",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.02631578947368421,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-06",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-07",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.037037037037037035,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-08",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07142857142857142,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-09",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-10",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-11",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05555555555555555,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-12",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "hold-13",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "hold-14",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-15",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-16",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-17",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-18",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-19",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07142857142857142,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-20",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-21",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-22",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-23",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-24",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-25",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-26",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.058823529411764705,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-27",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.025,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-28",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-29",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-30",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-31",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.09090909090909091,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-32",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-33",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-34",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0625,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-35",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-36",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-37",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-38",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-39",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-40",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.3065735963827292
+        },
+        {
+          "id": "hold-41",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.03225806451612903,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-42",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-43",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-44",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-45",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    },
+    {
+      "mode": "hybrid",
+      "status": "ok",
+      "question_count": 45,
+      "answerable_count": 39,
+      "ndcg_denominator": 39,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 6,
+      "unanswerable_returned": 6,
+      "mean_recall_at_k": 0.5384615384615384,
+      "mean_hit_at_k": 0.5641025641025641,
+      "mean_mrr": 0.38560436167434986,
+      "mean_ndcg_at_k": 0.39624372394764773,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 2.990124,
+      "p95_latency_ms": 4.1590739999999995,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 0.5,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.5339366515837104,
+          "mean_ndcg_at_k": 0.5
+        },
+        "concept": {
+          "count": 8,
+          "mean_recall_at_k": 0.625,
+          "mean_hit_at_k": 0.625,
+          "mean_mrr": 0.4416847826086957,
+          "mean_ndcg_at_k": 0.4771911706634918
+        },
+        "error_code": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.5178571428571428,
+          "mean_ndcg_at_k": 0.5654648767857288
+        },
+        "identifier": {
+          "count": 8,
+          "mean_recall_at_k": 0.625,
+          "mean_hit_at_k": 0.625,
+          "mean_mrr": 0.37161458333333336,
+          "mean_ndcg_at_k": 0.42409865758929655
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.25,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.36666666666666664,
+          "mean_ndcg_at_k": 0.2299301972870469
+        },
+        "paraphrase": {
+          "count": 6,
+          "mean_recall_at_k": 0.16666666666666666,
+          "mean_hit_at_k": 0.16666666666666666,
+          "mean_mrr": 0.08749999999999998,
+          "mean_ndcg_at_k": 0.07177942634556551
+        },
+        "procedure": {
+          "count": 5,
+          "mean_recall_at_k": 0.8,
+          "mean_hit_at_k": 0.8,
+          "mean_mrr": 0.4666666666666667,
+          "mean_ndcg_at_k": 0.5261859507142915
+        },
+        "unanswerable": {
+          "count": 6,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "hold-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-04",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-05",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-06",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-07",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-08",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-09",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-10",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-11",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.16666666666666666,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-12",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.3065735963827292
+        },
+        {
+          "id": "hold-13",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "hold-14",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-15",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-16",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-17",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.06666666666666667,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-18",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.041666666666666664,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-19",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.03125,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-20",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-21",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-22",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07142857142857142,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-23",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-24",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-25",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-26",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.04,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-27",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.2,
+          "ndcg_at_k": 0.38685280723454163
+        },
+        {
+          "id": "hold-28",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.043478260869565216,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-29",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-30",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-31",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.06666666666666667,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-32",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-33",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-34",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.07692307692307693,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-35",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.058823529411764705,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-36",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-37",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-38",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-39",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-40",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.08333333333333333,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-41",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.05,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-42",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-43",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-44",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-45",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    }
+  ],
+  "hybrid": {
+    "lost_spans": 1,
+    "gained_spans": 1,
+    "packed": {
+      "mode": "hybrid_packed",
+      "status": "ok",
+      "question_count": 45,
+      "answerable_count": 39,
+      "ndcg_denominator": 39,
+      "ndcg_excluded_zero_ideal": 0,
+      "unanswerable_count": 6,
+      "unanswerable_returned": 6,
+      "mean_recall_at_k": 0.5384615384615384,
+      "mean_hit_at_k": 0.5641025641025641,
+      "mean_mrr": 0.3611111111111111,
+      "mean_ndcg_at_k": 0.39736740986659264,
+      "total_duplicate_slots": 0,
+      "p50_latency_ms": 9.096838,
+      "p95_latency_ms": 102.700583,
+      "by_category": {
+        "comparison": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.5625,
+          "mean_ndcg_at_k": 0.6076691395183482
+        },
+        "concept": {
+          "count": 8,
+          "mean_recall_at_k": 0.625,
+          "mean_hit_at_k": 0.625,
+          "mean_mrr": 0.4375,
+          "mean_ndcg_at_k": 0.4826691395183482
+        },
+        "error_code": {
+          "count": 4,
+          "mean_recall_at_k": 0.75,
+          "mean_hit_at_k": 0.75,
+          "mean_mrr": 0.5,
+          "mean_ndcg_at_k": 0.5654648767857288
+        },
+        "identifier": {
+          "count": 8,
+          "mean_recall_at_k": 0.625,
+          "mean_hit_at_k": 0.625,
+          "mean_mrr": 0.3541666666666667,
+          "mean_ndcg_at_k": 0.42409865758929655
+        },
+        "multi_passage": {
+          "count": 4,
+          "mean_recall_at_k": 0.25,
+          "mean_hit_at_k": 0.5,
+          "mean_mrr": 0.3333333333333333,
+          "mean_ndcg_at_k": 0.2299301972870469
+        },
+        "paraphrase": {
+          "count": 6,
+          "mean_recall_at_k": 0.0,
+          "mean_hit_at_k": 0.0,
+          "mean_mrr": 0.0,
+          "mean_ndcg_at_k": 0.0
+        },
+        "procedure": {
+          "count": 5,
+          "mean_recall_at_k": 0.8,
+          "mean_hit_at_k": 0.8,
+          "mean_mrr": 0.4333333333333333,
+          "mean_ndcg_at_k": 0.5261859507142915
+        },
+        "unanswerable": {
+          "count": 6,
+          "mean_recall_at_k": null,
+          "mean_hit_at_k": null,
+          "mean_mrr": null,
+          "mean_ndcg_at_k": null
+        }
+      },
+      "per_question": [
+        {
+          "id": "hold-01",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-02",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-03",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-04",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-05",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-06",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-07",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-08",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-09",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-10",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-11",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-12",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.3065735963827292
+        },
+        {
+          "id": "hold-13",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.5,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 0.6131471927654584
+        },
+        {
+          "id": "hold-14",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-15",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-16",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-17",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-18",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-19",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-20",
+          "category": "identifier",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-21",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-22",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-23",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-24",
+          "category": "error_code",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-25",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-26",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-27",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-28",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-29",
+          "category": "concept",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-30",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-31",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-32",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-33",
+          "category": "paraphrase",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-34",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-35",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.25,
+          "ndcg_at_k": 0.43067655807339306
+        },
+        {
+          "id": "hold-36",
+          "category": "comparison",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 1.0,
+          "ndcg_at_k": 1.0
+        },
+        {
+          "id": "hold-37",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.5,
+          "ndcg_at_k": 0.6309297535714575
+        },
+        {
+          "id": "hold-38",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-39",
+          "category": "procedure",
+          "answerable": true,
+          "recall_at_k": 1.0,
+          "hit_at_k": 1.0,
+          "mrr": 0.3333333333333333,
+          "ndcg_at_k": 0.5
+        },
+        {
+          "id": "hold-40",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-41",
+          "category": "multi_passage",
+          "answerable": true,
+          "recall_at_k": 0.0,
+          "hit_at_k": 0.0,
+          "mrr": 0.0,
+          "ndcg_at_k": 0.0
+        },
+        {
+          "id": "hold-42",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-43",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-44",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        },
+        {
+          "id": "hold-45",
+          "category": "unanswerable",
+          "answerable": false,
+          "recall_at_k": null,
+          "hit_at_k": null,
+          "mrr": null,
+          "ndcg_at_k": null
+        }
+      ]
+    }
+  }
+}
