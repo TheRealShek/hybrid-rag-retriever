@@ -48,3 +48,32 @@ Keep the defaults **`candidate_limit = 50`, `rrf_k = 60`, `bm25_weight = 1.0`, `
 1. 4-way context ablation (plain text vs. BM25-only vs. vector-only vs. both) on frozen chunk ranges.
 2. Chunk size (`128 / 256 / 512`) and overlap sweeps.
 3. Inspecting `paraphrase` (`0.25`) and `multi_passage` (`0.25`) misses alongside manual review of the 150 draft questions.
+
+## Sweep 2: 4-way context ablation (frozen chunk ranges)
+
+**Hypothesis:** Adding title/heading `context_prefix` helps both BM25 and vector retrieval.
+
+**Setup:** Copied `.hrr/corpus.sqlite3` into `.hrr/runs/phase4-ctx/plain/` and ran `UPDATE chunks SET context_prefix = ''` so all `11,327` chunks kept identical byte ranges, revisions, and original text. Built a plain BM25 index (`0.16 s`) and a plain CUDA vector snapshot (`41.69 s`, batch size `1`), then evaluated all 4 combinations with `depth=50, k=60, w=1:1, budget=1024` (leaving `.hrr/` and production code untouched).
+
+| Context | Run ID | BM25 R@5 | Vector R@5 | Hybrid R@5 | Hybrid H@5 | Hybrid MRR | Hybrid nDCG@5 | Packed R@5 | Packed MRR | `lost` | `error_code` | `concept` | `identifier` | `paraphrase` | `multi_pass.` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `none` (plain both) | [p4-ctx-none](../experiments/results/eval/20261225T0507Z-60c9c24-p4-ctx-none.json) | 0.4892 | 0.4892 | 0.6129 | 0.6344 | 0.4447 | 0.4627 | 0.6022 | 0.4215 | 1 | 1.000 | 0.800 | 0.688 | 0.250 | 0.300 |
+| `bm25_only` | [p4-ctx-bm25-only](../experiments/results/eval/20261225T0507Z-60c9c24-p4-ctx-bm25-only.json) | **0.5161** | 0.4892 | 0.6237 | 0.6559 | 0.4486 | 0.4678 | 0.6022 | 0.4229 | 2 | 1.000 | 0.850 | 0.688 | 0.250 | 0.300 |
+| **`vector_only`** | [p4-ctx-vector-only](../experiments/results/eval/20261225T0507Z-60c9c24-p4-ctx-vector-only.json) | 0.4892 | **0.5323** | **0.6667** | **0.6882** | **0.4746** | **0.5026** | **0.6613** | **0.4566** | 1 | **1.000** | **0.850** | **0.750** | **0.375** | **0.300** |
+| `both` (default) | [p4-ctx-both](../experiments/results/eval/20261225T0507Z-60c9c24-p4-ctx-both.json) | **0.5161** | **0.5323** | 0.6183 | 0.6452 | 0.4400 | 0.4611 | 0.6183 | 0.4152 | 0 | **1.000** | 0.800 | **0.750** | 0.250 | 0.250 |
+
+### Per-question wins/losses (`vector_only` vs. `both`, Hybrid Recall@5)
+
+- **7 wins, 2 losses, 84 ties** across 93 answerable dev questions.
+- **Wins:** `dev-19` (`paraphrase`, `0->1`), `dev-31` (`multi_passage`, `0.5->1`), `dev-57` (`concept`, `0->1`), `dev-68` (`paraphrase`, `0->1`), `dev-69` (`paraphrase`, `0->1`), `dev-91` (`procedure`, `0->1`), `dev-96` (`multi_passage`, `0->0.5`).
+- **Losses:** `dev-72` (`paraphrase`, `1->0`), `dev-94` (`multi_passage`, `0.5->0`).
+
+### What we learned
+
+1. **Heading context helped each method *individually* (`bm25`: `0.489 -> 0.516`, `vector`: `0.489 -> 0.532`), yet `vector_only` won *hybrid* by `+4.84` points R@5 (`0.618 -> 0.667`).**
+2. **Why:** In BM25, repeating the same title/heading prefix across every chunk in a chapter makes all chunks in that chapter match heading terms together, crowding out exact body matches and hurting diversity in RRF fusion. Leaving BM25 body-only keeps BM25 sharper and more complementary to BGE (which *does* benefit from heading context: `concept 0.75 -> 0.95`).
+3. **Every category tied or improved** under `vector_only` hybrid (`error_code` held `1.000`, `identifier` held `0.750`, `paraphrase` jumped `+12.5` pts from `0.250 -> 0.375`, `concept` rose `0.800 -> 0.850`, `multi_passage` rose `0.250 -> 0.300`).
+
+### Candidate decision
+
+**Strong candidate to adopt** (`vector_only` context) after verifying it alongside the remaining Phase 4 experiments (chunk sizes `128 / 256 / 512`, overlap) and confirming on the `45`-question `held_out` split once frozen. Note: implementing `vector_only` as a real config option requires separating BM25 and vector context flags in the index builders and updating corpus/index fingerprints (not yet changed in production code).
