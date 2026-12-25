@@ -84,6 +84,11 @@ pub enum ChunkError {
     },
     #[error("chunk token limit must be at least 16, got {0}")]
     InvalidLimit(usize),
+    #[error("chunk overlap ({overlap_tokens}) must be at most half of max_tokens ({max_tokens})")]
+    InvalidOverlap {
+        overlap_tokens: usize,
+        max_tokens: usize,
+    },
     #[error("chunk requires {actual_tokens} tokens, exceeding limit of {max_tokens}")]
     TokenLimitExceeded {
         max_tokens: usize,
@@ -95,6 +100,7 @@ pub enum ChunkError {
 pub struct Chunker {
     tokenizer: Tokenizer,
     max_tokens: usize,
+    overlap_tokens: usize,
     context_budget: usize,
     config_hash: [u8; 32],
 }
@@ -174,9 +180,35 @@ impl Chunker {
         Ok(Self {
             tokenizer,
             max_tokens,
+            overlap_tokens: 0,
             context_budget,
             config_hash,
         })
+    }
+
+    /// Enable opt-in trailing prose overlap between consecutive chunks in the same section.
+    ///
+    /// Leaving overlap at zero preserves the default configuration hash.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChunkError::InvalidOverlap`] if `overlap_tokens > max_tokens / 2`.
+    pub fn with_overlap_tokens(mut self, overlap_tokens: usize) -> Result<Self, ChunkError> {
+        if overlap_tokens > self.max_tokens / 2 {
+            return Err(ChunkError::InvalidOverlap {
+                overlap_tokens,
+                max_tokens: self.max_tokens,
+            });
+        }
+        self.overlap_tokens = overlap_tokens;
+        if overlap_tokens > 0 {
+            self.config_hash = hash_length_delimited(&[
+                &self.config_hash,
+                b"overlap",
+                &(overlap_tokens as u64).to_le_bytes(),
+            ]);
+        }
+        Ok(self)
     }
 
     /// Return the configured maximum tokens per chunk (including context and special tokens).
@@ -279,8 +311,135 @@ impl Chunker {
         if !scaffolding_spans.is_empty() {
             chunks.retain(|chunk| !is_covered_by_spans(source, &chunk.range, scaffolding_spans));
         }
+        if self.overlap_tokens > 0 {
+            self.apply_overlap(source, &mut chunks)?;
+        }
 
         Ok(chunks)
+    }
+
+    /// Extend consecutive prose chunks backward into the previous chunk's tail when both
+    /// stay inside the same section and the expanded slice still fits within `max_tokens`.
+    fn apply_overlap(&self, source: &str, chunks: &mut [Chunk]) -> Result<(), ChunkError> {
+        if chunks.len() < 2 {
+            return Ok(());
+        }
+        let originals: Vec<Range<usize>> = chunks
+            .iter()
+            .map(|chunk| {
+                chunk
+                    .range
+                    .clone()
+            })
+            .collect();
+        for index in 1..chunks.len() {
+            let prev = &originals[index - 1];
+            let prev_is_code = chunks[index - 1]
+                .code_language
+                .is_some();
+            let same_heading = chunks[index - 1].heading_path == chunks[index].heading_path;
+            let curr = &mut chunks[index];
+            if prev_is_code
+                || curr
+                    .code_language
+                    .is_some()
+                || !same_heading
+            {
+                continue;
+            }
+            if prev.end
+                > curr
+                    .range
+                    .start
+                || !source[prev.end
+                    ..curr
+                        .range
+                        .start]
+                    .chars()
+                    .all(char::is_whitespace)
+            {
+                continue;
+            }
+
+            let Some(tail_start) = self.overlap_start(
+                source,
+                prev,
+                curr.range
+                    .end,
+                &curr.context_prefix,
+            )?
+            else {
+                continue;
+            };
+            let range = trim_range(
+                source,
+                tail_start
+                    ..curr
+                        .range
+                        .end,
+            );
+            if range.start <= prev.start
+                || range.start
+                    >= curr
+                        .range
+                        .start
+            {
+                continue;
+            }
+            let passage = &source[range.clone()];
+            let index_text = assemble_index_text(&curr.context_prefix, None, passage);
+            let token_count = self.count_tokens(&index_text, true)?;
+            if token_count > self.max_tokens {
+                continue;
+            }
+            curr.range = range;
+            curr.token_count = token_count;
+            curr.content_hash = *blake3::hash(passage.as_bytes()).as_bytes();
+            curr.keyword_input_hash =
+                hash_length_delimited(&[b"keyword", &self.config_hash, index_text.as_bytes()]);
+            curr.vector_input_hash =
+                hash_length_delimited(&[b"vector", &self.config_hash, index_text.as_bytes()]);
+        }
+
+        Ok(())
+    }
+
+    /// Find the earliest token start strictly inside `prev` such that the repeated tail
+    /// stays within `overlap_tokens` and `tail_start..curr_end` fits within `max_tokens`.
+    fn overlap_start(
+        &self,
+        source: &str,
+        prev: &Range<usize>,
+        curr_end: usize,
+        context_prefix: &str,
+    ) -> Result<Option<usize>, ChunkError> {
+        let encoding = self
+            .tokenizer
+            .encode(&source[prev.clone()], false)
+            .map_err(|error| ChunkError::Tokenizer(error.to_string()))?;
+        let offsets = encoding.get_offsets();
+        let len = offsets.len();
+        if len <= 1 {
+            return Ok(None);
+        }
+        let first_idx = len.saturating_sub(self.overlap_tokens);
+        for &(rel_start, rel_end) in &offsets[first_idx..] {
+            if rel_start >= rel_end {
+                continue;
+            }
+            let abs_start = prev.start + rel_start;
+            if abs_start <= prev.start || !source.is_char_boundary(abs_start) {
+                continue;
+            }
+            let trimmed = trim_range(source, abs_start..curr_end);
+            if trimmed.start <= prev.start || trimmed.start >= prev.end {
+                continue;
+            }
+            if self.fits(context_prefix, None, &source[trimmed.clone()])? {
+                return Ok(Some(trimmed.start));
+            }
+        }
+        Ok(None)
     }
 
     /// Emit the buffered prose chunk (if any) when a heading, rule, or EOF ends the group.
@@ -1588,4 +1747,74 @@ fn hash_length_delimited(parts: &[&[u8]]) -> [u8; 32] {
     *hasher
         .finalize()
         .as_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DEFAULT_TOKENIZER_PATH, DocumentFormat, parse_document};
+
+    #[test]
+    fn overlap_extends_prose_chunks_within_budget_and_preserves_zero_hash() {
+        let base = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64).unwrap();
+        let zero = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+            .unwrap()
+            .with_overlap_tokens(0)
+            .unwrap();
+        assert_eq!(base.config_hash(), zero.config_hash());
+        assert!(matches!(
+            Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+                .unwrap()
+                .with_overlap_tokens(33),
+            Err(ChunkError::InvalidOverlap { .. })
+        ));
+
+        let overlapped = Chunker::from_file(Path::new(DEFAULT_TOKENIZER_PATH), 64)
+            .unwrap()
+            .with_overlap_tokens(12)
+            .unwrap();
+        assert_ne!(base.config_hash(), overlapped.config_hash());
+
+        let paragraph = "Rust ownership keeps memory safe without a garbage collector. ".repeat(4);
+        let source = format!("# Ownership\n\n{paragraph}\n\n{paragraph}\n");
+        let parsed = parse_document(&source, "ownership.md", DocumentFormat::Markdown);
+        let plain = base
+            .chunk_document(&source, &parsed)
+            .unwrap();
+        let with_overlap = overlapped
+            .chunk_document(&source, &parsed)
+            .unwrap();
+
+        assert!(plain.len() >= 2);
+        assert_eq!(plain.len(), with_overlap.len());
+        assert!(
+            with_overlap[1]
+                .range
+                .start
+                < plain[0]
+                    .range
+                    .end
+        );
+        assert!(
+            with_overlap[1]
+                .range
+                .start
+                > plain[0]
+                    .range
+                    .start
+        );
+        assert!(
+            with_overlap[1]
+                .range
+                .end
+                == plain[1]
+                    .range
+                    .end
+        );
+        assert!(
+            with_overlap
+                .iter()
+                .all(|chunk| chunk.token_count <= 64)
+        );
+    }
 }

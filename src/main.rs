@@ -24,8 +24,18 @@ fn main() -> ExitCode {
             source,
             tokenizer,
             max_tokens,
+            overlap_tokens,
         } => cli::run_ingest(
-            data_dir, &root, &tenant, &source, tokenizer, max_tokens, cli.json,
+            data_dir,
+            &root,
+            &tenant,
+            &source,
+            cli::IngestChunking {
+                tokenizer,
+                max_tokens,
+                overlap_tokens,
+            },
+            cli.json,
         ),
         Command::Search {
             query,

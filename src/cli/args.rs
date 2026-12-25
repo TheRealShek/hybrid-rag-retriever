@@ -27,6 +27,9 @@ pub(crate) enum Command {
         /// Maximum tokens per chunk including context and special tokens.
         #[arg(long, default_value_t = hrr::DEFAULT_MAX_TOKENS as u16, value_parser = clap::value_parser!(u16).range(16..=512))]
         max_tokens: u16,
+        /// Optional prose overlap tokens carried from the previous chunk in the same section.
+        #[arg(long, default_value_t = 0)]
+        overlap_tokens: u16,
     },
     /// Build a vector snapshot in a fresh directory.
     #[cfg(feature = "embeddings")]

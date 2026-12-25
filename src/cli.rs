@@ -42,18 +42,23 @@ impl From<anyhow::Error> for CliExit {
     }
 }
 
+pub(super) struct IngestChunking {
+    pub(super) tokenizer: Option<PathBuf>,
+    pub(super) max_tokens: u16,
+    pub(super) overlap_tokens: u16,
+}
+
 pub(super) fn run_ingest(
     data_dir: &Path,
     root: &Path,
     tenant: &str,
     source: &str,
-    tokenizer: Option<PathBuf>,
-    max_tokens: u16,
+    chunking: IngestChunking,
     json: bool,
 ) -> Result<ExitCode, CliExit> {
     // Verify the pinned tokenizer unless a custom file was supplied.
-    let max_tokens = usize::from(max_tokens);
-    let chunker = match tokenizer {
+    let max_tokens = usize::from(chunking.max_tokens);
+    let chunker = match chunking.tokenizer {
         Some(path) => Chunker::from_file(&path, max_tokens),
         None => Chunker::from_pinned_file(
             Path::new(DEFAULT_TOKENIZER_PATH),
@@ -61,7 +66,9 @@ pub(super) fn run_ingest(
             max_tokens,
         ),
     }
-    .context("loading tokenizer")?;
+    .context("loading tokenizer")?
+    .with_overlap_tokens(usize::from(chunking.overlap_tokens))
+    .map_err(|error| CliExit::invalid(error.into()))?;
 
     // Import files before checking index freshness.
     let report =
