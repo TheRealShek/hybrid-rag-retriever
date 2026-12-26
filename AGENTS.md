@@ -14,3 +14,8 @@ Documentation rules:
 - Keep docs and code structurally aligned (without bloating): sync the module layout table against `src/`, CLI status, config defaults, and [docs/CONTEXT.md](docs/CONTEXT.md) terms; mark `--features embeddings` explicitly; and validate relative links and heading anchors before finishing.
 
 Before each milestone, explain the main tradeoff. I’ll decide which parts to code myself and which to delegate.
+
+Runtime assets:
+- Run [scripts/setup-assets.sh](scripts/setup-assets.sh) once per machine and `source "${XDG_DATA_HOME:-$HOME/.local/share}/hrr/env.sh"` before vector/hybrid commands. Do not commit model weights or shared libraries to the repo, and do not store runtime assets in `/tmp/`.
+- Keep a single durable copy of `model.onnx` under `${XDG_DATA_HOME:-$HOME/.local/share}/hrr/models/bge-small-en-v1.5/model.onnx`. `models/bge-small-en-v1.5/tokenizer.json` stays tracked in git; `ORT_DYLIB_PATH` reuses the installed ONNX Runtime library (currently `/usr/lib/voxtype/cuda-13/libonnxruntime.so`); CUDA also needs system `libcudnn.so.9` (CPU works without it).
+- Before editing [scripts/setup-assets.sh](scripts/setup-assets.sh), keep it idempotent and locked (`flock`), download atomically via temp file + `mv -fT` with `EXIT` cleanup, leave unchanged `env.sh` untouched (`cmp -s`), keep pinned revision/size/BLAKE3 in sync with `src/search/vector/embedding.rs` and `src/ingest/chunking.rs`, and verify with `bash -n scripts/setup-assets.sh`, `shellcheck scripts/setup-assets.sh`, and two consecutive runs.
