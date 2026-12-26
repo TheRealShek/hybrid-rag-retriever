@@ -11,7 +11,7 @@ pub use eval::{
 #[cfg(feature = "embeddings")]
 pub use eval::{
     HybridEvalError, HybridEvalOptions, HybridEvalReport, HybridPackingReport, QuestionPacking,
-    VectorEvalError, VectorEvalMetadata, VectorEvalReport, run_eval_with_hybrid,
+    RerankReport, VectorEvalError, VectorEvalMetadata, VectorEvalReport, run_eval_with_hybrid,
     run_eval_with_vectors,
 };
 pub use ingest::{
@@ -23,8 +23,8 @@ pub use ingest::{
 #[cfg(feature = "embeddings")]
 pub use search::{
     BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, EmbeddingDevice, EmbeddingError, HybridError,
-    HybridPassage, HybridSearch, MAX_CONTEXT_BUDGET, PackedContext, PackedPassage, PackingError,
-    VectorBuildError, VectorCorpusError, search_hybrid,
+    HybridPassage, HybridSearch, MAX_CONTEXT_BUDGET, Nemotron, PackedContext, PackedPassage,
+    PackingError, VectorBuildError, VectorCorpusError, search_hybrid,
 };
 pub use search::{
     Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_CANDIDATE_LIMIT,

@@ -63,7 +63,7 @@ fn main() -> ExitCode {
                 Cli::command()
                     .error(
                         clap::error::ErrorKind::ArgumentConflict,
-                        "BM25 mode does not accept --snapshot, --device, --budget, or hybrid weights",
+                        "BM25 mode does not accept --snapshot, --device, --budget, --rerank-depth, or hybrid weights",
                     )
                     .exit();
             }
@@ -90,7 +90,7 @@ fn main() -> ExitCode {
                 Cli::command()
                     .error(
                         clap::error::ErrorKind::ArgumentConflict,
-                        "--budget, --bm25-weight, and --vector-weight require --mode hybrid",
+                        "--rerank-depth, --budget, --bm25-weight, and --vector-weight require --mode hybrid",
                     )
                     .exit();
             }

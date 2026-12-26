@@ -8,7 +8,7 @@ mod hybrid;
 #[cfg(feature = "embeddings")]
 pub use hybrid::{
     HybridEvalError, HybridEvalOptions, HybridEvalReport, HybridPackingReport, QuestionPacking,
-    run_eval_with_hybrid,
+    RerankReport, run_eval_with_hybrid,
 };
 
 use std::collections::{BTreeMap, HashMap, HashSet};

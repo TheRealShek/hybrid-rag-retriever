@@ -214,7 +214,10 @@ pub(super) fn run_eval_cmd(
                     .map_or(hrr::DEFAULT_CONTEXT_BUDGET, usize::from),
             };
             let mut encoder = vector::encoder(vector.device)?;
-            let report = hrr::run_eval_with_hybrid(&config, snapshot, &mut encoder, options);
+            let mut reranker = hybrid::reranker(&hybrid, vector.device)?;
+            let report =
+                hrr::run_eval_with_hybrid(&config, snapshot, &mut encoder, options, &mut reranker);
+            hybrid::warn_fallback(&mut reranker);
             vector::warn_fallback(&mut encoder);
             let report = report.map_err(|error| match error {
                 hrr::HybridEvalError::Eval(error) => eval_run_error(error),
@@ -227,7 +230,7 @@ pub(super) fn run_eval_cmd(
         }
         if hybrid.is_set() {
             return Err(CliExit::invalid(anyhow::anyhow!(
-                "--budget, --fusion, --alpha, --bm25-weight, --vector-weight, and --rrf-k require hybrid in the evaluation modes"
+                "--rerank-depth, --budget, --fusion, --alpha, --bm25-weight, --vector-weight, and --rrf-k require hybrid in the evaluation modes"
             )));
         }
 

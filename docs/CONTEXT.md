@@ -56,6 +56,8 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Min-max convex fusion** normalizes each retriever's returned scores to `[0, 1]` using its own min and max (mapping single-item or constant lists to `1.0` and missing hits to `0.0`), then combines them as `alpha * norm(bm25) + (1 - alpha) * norm(vector)` (default `alpha = 0.5`).
 
+**Cross-encoder reranking** scores a query and a candidate passage together. Hybrid search and eval rerank the top 20 fused candidates by default. Nemotron returns a raw relevance score (logit) for each pair. A higher score ranks earlier within the rescored prefix. The reranker can promote a retrieved passage but cannot recover one missing from that prefix.
+
 **Weighted reciprocal rank fusion (RRF)** combines rankings by adding `weight / (60 + rank)` for each list that contributes a chunk. Both weights default to 1. Available via `--fusion rrf`.
 
 **Corpus fingerprint** is the BLAKE3 hash summarizing the indexed corpus state (and encoder identity for vector snapshots). Derived indexes store it so stale reads fail closed or trigger a verified rebuild.

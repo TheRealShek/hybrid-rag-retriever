@@ -72,6 +72,55 @@ fn device_and_batch_size_flags_validate_before_loading_the_runtime() {
     .unwrap();
 
     for args in [
+        vec![
+            "search",
+            "Tokio",
+            "--tenant",
+            "ws",
+            "--mode",
+            "bm25",
+            "--rerank-depth",
+            "20",
+        ],
+        vec![
+            "search",
+            "Tokio",
+            "--tenant",
+            "ws",
+            "--mode",
+            "vector",
+            "--rerank-depth",
+            "20",
+        ],
+        vec![
+            "search",
+            "Tokio",
+            "--tenant",
+            "ws",
+            "--mode",
+            "hybrid",
+            "--rerank-depth",
+            "101",
+        ],
+        vec![
+            "search",
+            "Tokio",
+            "--tenant",
+            "ws",
+            "--mode",
+            "hybrid",
+            "--rerank-depth",
+            "0",
+        ],
+        vec![
+            "eval",
+            "--config",
+            config
+                .to_str()
+                .unwrap(),
+            "--rerank-depth",
+            "20",
+        ],
         vec!["build-vectors", "--batch-size", "0"],
         vec!["build-vectors", "--batch-size", "65"],
         vec![
@@ -106,7 +155,7 @@ fn device_and_batch_size_flags_validate_before_loading_the_runtime() {
 
 #[cfg(feature = "embeddings")]
 #[test]
-#[ignore = "requires the pinned BGE model and ONNX Runtime CPU library"]
+#[ignore = "requires BGE, prepared Nemotron assets and ONNX Runtime CPU library"]
 fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     let fixture = temp_fixture("cli-vector");
     let data = fixture.join("data");
@@ -273,14 +322,29 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     assert_eq!(first["text"], passage);
     assert_eq!(first["bm25_rank"], 1);
     assert_eq!(first["vector_rank"], 1);
+    assert_eq!(default_hybrid["fusion"], "minmax");
+    assert_eq!(default_hybrid["alpha"], 0.5);
+    assert_eq!(first["fusion_score"], 1.0);
+    assert_eq!(first["score"], first["rerank_score"]);
+    assert_eq!(default_hybrid["reranker"]["depth"], 20);
+    assert!(
+        default_hybrid["reranker"]["count"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
+    let mut rrf = hybrid.to_vec();
+    rrf.extend(["--fusion", "rrf"]);
+    let reciprocal = checked(&rrf);
     assert_eq!(
-        first["score"]
+        reciprocal["results"][0]["fusion_score"]
             .as_f64()
             .unwrap(),
         2.0 / 61.0
     );
-    assert_eq!(default_hybrid["bm25_weight"], 1.0);
-    assert_eq!(default_hybrid["vector_weight"], 1.0);
+    assert_eq!(reciprocal["bm25_weight"], 1.0);
+    assert_eq!(reciprocal["vector_weight"], 1.0);
 
     assert_eq!(
         first["citations"]
@@ -329,11 +393,11 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         Some(2)
     );
 
-    let mut weighted = hybrid.to_vec();
+    let mut weighted = rrf.clone();
     weighted.extend(["--bm25-weight", "2", "--vector-weight", "0.5"]);
     let weighted = checked(&weighted);
     assert_eq!(
-        weighted["results"][0]["score"]
+        weighted["results"][0]["fusion_score"]
             .as_f64()
             .unwrap(),
         2.0 / 61.0 + 0.5 / 61.0
@@ -345,7 +409,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         assert_eq!(checked(&wrong_scope)["results"], serde_json::json!([]));
     }
 
-    let mut invalid_weights = hybrid.to_vec();
+    let mut invalid_weights = rrf;
     invalid_weights.extend(["--bm25-weight", "0", "--vector-weight", "0"]);
     assert_eq!(
         run(&invalid_weights)
@@ -409,12 +473,18 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
             citation["revision"]
         );
     }
+    assert_eq!(report["reranker"]["depth"], 20);
+    assert_eq!(report["hybrid"]["fusion"], "minmax");
     assert_eq!(report["hybrid"]["packed"]["mean_hit_at_k"], 1.0);
     assert_eq!(report["hybrid"]["lost_spans"], 0);
     assert_eq!(report["hybrid"]["gained_spans"], 0);
 
     let mut small_eval = eval.to_vec();
     small_eval.extend([
+        "--rerank-depth",
+        "1",
+        "--fusion",
+        "rrf",
         "--budget",
         "1",
         "--bm25-weight",
@@ -423,6 +493,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         "2",
     ]);
     let packed = checked(&small_eval);
+    assert_eq!(packed["reranker"]["depth"], 1);
     assert_eq!(packed["modes"][2]["mean_hit_at_k"], 1.0);
     assert_eq!(packed["hybrid"]["packed"]["mean_hit_at_k"], 0.0);
     assert_eq!(packed["hybrid"]["per_question"][0]["token_count"], 0);

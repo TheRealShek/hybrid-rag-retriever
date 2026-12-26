@@ -269,3 +269,26 @@ Evaluated on the latest `kwctx-true-512` corpus (`max_tokens=512`, `keyword_cont
 - **Adopted `--fusion minmax --alpha 0.5` as default** (keeping `--fusion rrf` available).
 - On `dev` (sweep `alpha` from `0.1` to `0.9`), `alpha=0.5` peaked cleanly: **5 wins, 4 losses** vs. RRF (`+0.5` R@5, `+1.1` Hit@5, `+0.9` MRR, `+1.3` packed MRR). The 2 `error_code` losses (`dev-49`, `dev-50`) are BM25 rank-2 hits absent from vector top 50, where noisy rank-1 vector hits pushed them down under min-max normalization.
 - On `held_out`, `minmax (alpha=0.5)` had **1 win (`hold-11`, `procedure`: `0.0 -> 1.0`), 0 losses**, tying RRF on every other category including `error_code` (`0.750`), with `0` spans lost or gained after packing.
+
+## Sweep 9. Nemotron reranking
+
+On the same Sweep 8 corpus and questions, reran the 105 dev queries with CUDA, depth 50 per retriever, five results and a 2,048-token budget. The baseline scores matched Sweep 8. No held-out questions were used. Recall and Hit use 93 answerable questions. All rows retained the same evidence before and after packing.
+
+| Fusion | Rerank depth | Recall@5 | Hit@5 | Raw MRR | nDCG@5 | Packed MRR | Packed p50 / p95 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Min-max (α = 0.5) | Off | 0.7043 | 0.7527 | 0.5568 | 0.5813 | 0.5416 | 7 / 10 |
+| Min-max | 10 | 0.7366 | 0.7742 | 0.6416 | 0.6638 | 0.6292 | 637 / 779 |
+| Min-max | 20 | 0.7634 | 0.7957 | 0.6372 | 0.6630 | 0.6262 | 1,186 / 1,509 |
+| Min-max | 50 | 0.7849 | 0.8280 | 0.6309 | 0.6567 | 0.6217 | 2,841 / 3,433 |
+| RRF (k = 60) | Off | 0.6989 | 0.7419 | 0.5475 | 0.5818 | 0.5287 | 7 / 9 |
+| RRF | 50 | 0.8065 | 0.8495 | 0.6411 | 0.6708 | 0.6324 | 2,580 / 3,062 |
+
+At depth 50, recall improved on 14 questions and declined on six for min-max (+8.06 percentage points). RRF improved on 14 and declined on three (+10.75 points). Exploratory paired 95% bootstrap intervals for the gains were +0.54 to +15.59 points and +4.30 to +17.74 points respectively (20,000 resamples of the 93 answerable questions, NumPy seed 42, percentile intervals, no adjustment for multiple comparisons). These comparisons do not establish a winner between fusion methods.
+
+Timings exclude model loading. ONNX Runtime reported mixed CUDA and CPU placement on the RTX 3060 Laptop. The early runs started with four pairs per batch and GPU load varied. The final min-max depth-50 run used two pairs, longest first, and a 3,840 MiB reranker arena limit. It reproduced the earlier quality metrics without allocation retries. Sampled process VRAM reached 3,244 MiB. Treat timings as indicative. Hybrid search and eval now use min-max with depth 20. This gained 5.91 percentage points of recall over min-max alone and retained higher MRR than depth 50.
+
+After preparing assets as described in the [README](../README.md), run against the Sweep 8 data directory with its existing vector snapshot. Substitute `rrf` for `minmax` to change fusion. Omit `--rerank-depth` to use depth 20. The fusion-only baselines above were measured before mandatory reranking.
+
+```sh
+cargo run --release --locked --features embeddings -- eval --config experiments/baseline.toml --data-dir .hrr/runs/kwctx-true-512 --budget 2048 --device cuda --fusion minmax --rerank-depth 50 --json
+```

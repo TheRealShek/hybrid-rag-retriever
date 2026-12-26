@@ -2,6 +2,10 @@ mod fusion;
 #[cfg(feature = "embeddings")]
 mod hybrid;
 mod keyword;
+#[cfg(feature = "embeddings")]
+mod reranker;
+#[cfg(feature = "embeddings")]
+pub use reranker::Nemotron;
 mod vector;
 
 pub use fusion::{

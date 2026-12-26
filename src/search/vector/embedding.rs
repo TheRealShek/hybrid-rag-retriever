@@ -1,4 +1,4 @@
-mod device;
+pub(in crate::search) mod device;
 
 pub use device::EmbeddingDevice;
 
@@ -52,6 +52,8 @@ pub enum EmbeddingError {
     InputTooLong { count: usize },
     #[error("unexpected last_hidden_state for sequence length {token_count}")]
     OutputShape { token_count: usize },
+    #[error("expected one finite Nemotron logit per query and passage")]
+    InvalidLogits,
     #[error("embedding has a zero or non-finite norm")]
     InvalidNorm,
 }
@@ -336,7 +338,10 @@ fn run_embeddings(
 }
 
 /// Return the verified bytes so the caller loads the same content that was hashed.
-fn read_pinned(path: &Path, expected: &'static str) -> Result<Vec<u8>, EmbeddingError> {
+pub(in crate::search) fn read_pinned(
+    path: &Path,
+    expected: &'static str,
+) -> Result<Vec<u8>, EmbeddingError> {
     let bytes = fs::read(path).map_err(|source| EmbeddingError::ArtifactIo {
         path: path.to_owned(),
         source,

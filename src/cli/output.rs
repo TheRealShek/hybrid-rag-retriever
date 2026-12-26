@@ -50,6 +50,13 @@ pub(super) fn write_hybrid_eval_report(
     let eval = &report
         .retrieval
         .report;
+    let model = &report.reranker;
+    writeln!(
+        output,
+        "Reranker={} depth={} device={} total_ms={:.2}",
+        model.model, model.depth, model.device, model.total_ms
+    )?;
+
     let hybrid = &report.hybrid;
     write_eval_text(&mut output, eval)?;
     let vector = &report

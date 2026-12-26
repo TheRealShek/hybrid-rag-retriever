@@ -127,6 +127,9 @@ pub(crate) enum FusionChoice {
 #[cfg(feature = "embeddings")]
 #[derive(clap::Args)]
 pub(crate) struct HybridOptions {
+    /// Number of fused candidates to rescore with Nemotron (default 20).
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    pub(crate) rerank_depth: Option<u16>,
     /// Maximum tokens of joined text in hybrid mode (default 1024).
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=hrr::MAX_CONTEXT_BUDGET as i64))]
     pub(crate) budget: Option<u16>,
@@ -197,8 +200,11 @@ impl HybridOptions {
     }
 
     pub(crate) fn is_set(&self) -> bool {
-        self.budget
+        self.rerank_depth
             .is_some()
+            || self
+                .budget
+                .is_some()
             || self
                 .fusion
                 .is_some()

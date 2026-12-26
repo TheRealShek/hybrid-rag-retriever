@@ -5,13 +5,45 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use hrr::{
-    ChunkLocation, DEFAULT_CANDIDATE_LIMIT, DEFAULT_CONTEXT_BUDGET, HybridError, HybridSearch,
-    KeywordError, PackedContext, search_hybrid,
+    ChunkLocation, DEFAULT_CONTEXT_BUDGET, HybridError, HybridSearch, KeywordError, PackedContext,
+    search_hybrid,
 };
 
-use super::args::{HybridOptions, VectorOptions};
+use super::args::{DeviceChoice, HybridOptions, VectorOptions};
 use super::vector::{SearchOutput, embed_query, encoder, open_snapshot};
 use super::{CliExit, validate_query};
+
+pub(super) fn reranker(
+    options: &HybridOptions,
+    device: Option<DeviceChoice>,
+) -> Result<hrr::Nemotron, CliExit> {
+    let root = std::env::var_os("XDG_DATA_HOME")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".local/share")))
+        .context("locating the Nemotron asset directory")?
+        .join("hrr/models/llama-nemotron-rerank-1b-v2");
+    let mut model = hrr::Nemotron::new(
+        &root,
+        device
+            .unwrap_or_default()
+            .into(),
+    )
+    .context("loading Nemotron (prepare assets with uv run scripts/setup-reranker.py)")?;
+    if let Some(depth) = options
+        .rerank_depth
+        .and_then(|depth| std::num::NonZeroUsize::new(depth.into()))
+    {
+        model.set_depth(depth);
+    }
+    Ok(model)
+}
+
+pub(super) fn warn_fallback(model: &mut hrr::Nemotron) {
+    if let Some(warning) = model.take_fallback_warning() {
+        eprintln!("hrr: warning: {warning}");
+    }
+}
 
 pub(crate) fn search(
     data_dir: &Path,
@@ -40,6 +72,7 @@ pub(crate) fn search(
     let budget = options
         .budget
         .map_or(DEFAULT_CONTEXT_BUDGET, usize::from);
+    let mut model = reranker(&options, vector.device)?;
     let results = search_hybrid(
         data_dir,
         &index,
@@ -47,12 +80,14 @@ pub(crate) fn search(
         &query_vector,
         (tenant, &sources),
         fusion,
-        2 * DEFAULT_CANDIDATE_LIMIT,
+        &mut model,
     )
     .map_err(|error| match error {
         HybridError::Keyword(KeywordError::InvalidInput(_)) => CliExit::invalid(error.into()),
         error => CliExit::operational(error.into()),
     })?;
+
+    warn_fallback(&mut model);
 
     let packed = results
         .pack(limit, budget)
@@ -63,7 +98,7 @@ pub(crate) fn search(
         budget,
         format,
         embedding_time,
-        encoder.device(),
+        (encoder.device(), &model),
         fusion,
     )
     .context("writing hybrid search results")?;
@@ -76,9 +111,16 @@ fn write_results(
     budget: usize,
     format: SearchOutput,
     embedding_time: Duration,
-    device: &str,
+    (device, model): (&str, &hrr::Nemotron),
     fusion: hrr::Fusion,
 ) -> io::Result<()> {
+    let count = model
+        .depth()
+        .min(
+            results
+                .passages
+                .len(),
+        );
     let weights = fusion.weights();
     let mut output = io::stdout().lock();
     let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
@@ -90,22 +132,27 @@ fn write_results(
                 let passage = item.passage;
                 let hit = &passage.hit;
                 let location = &hit.location;
-                serde_json::json!({
+                let mut result = serde_json::json!({
                     "source": location.source_id,
                     "path": location.relative_path,
                     "revision": blake3::Hash::from_bytes(location.revision).to_hex().to_string(),
                     "start_byte": location.start_byte,
                     "end_byte": location.end_byte,
-                    "score": hit.score,
+                    "score": passage.score(),
                     "bm25_rank": hit.bm25_rank,
                     "vector_rank": hit.vector_rank,
                     "text": passage.text,
                     "token_count": item.token_count,
                     "citations": item.citations.iter().map(|citation| citation_json(citation)).collect::<Vec<_>>(),
-                })
+                });
+                if let Some(score) = passage.rerank_score {
+                    result["rerank_score"] = score.into();
+                    result["fusion_score"] = hit.score.into();
+                }
+                result
             })
             .collect();
-        let payload = if format.explain {
+        let mut payload = if format.explain {
             serde_json::json!({
                 "results": items,
                 "device": device,
@@ -124,6 +171,13 @@ fn write_results(
         } else {
             serde_json::json!({"results": items, "device": device, "context": packed.context, "token_count": packed.token_count})
         };
+        payload["reranker"] = serde_json::json!({
+            "model": "nvidia/llama-nemotron-rerank-1b-v2",
+            "device": model.device(),
+            "depth": model.depth(),
+            "count": count,
+            "ms": ms(results.rerank_time)
+        });
         serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
         writeln!(output)?;
         return output.flush();
@@ -161,7 +215,7 @@ fn write_results(
             location.relative_path,
             location.start_byte,
             location.end_byte,
-            hit.score,
+            passage.score(),
         )?;
         for citation in item
             .citations
@@ -175,6 +229,12 @@ fn write_results(
             )?;
         }
         if format.explain {
+            if passage
+                .rerank_score
+                .is_some()
+            {
+                writeln!(output, "    Fusion score: {:.4}", hit.score)?;
+            }
             writeln!(
                 output,
                 "    BM25 rank: {}\n    Vector rank: {}\n    Passage tokens: {}\n",
@@ -186,6 +246,12 @@ fn write_results(
         writeln!(output, "{}\n", passage.text)?;
     }
 
+    writeln!(
+        output,
+        "Nemotron: {count} passages on {} in {:.2} ms",
+        model.device(),
+        ms(results.rerank_time)
+    )?;
     writeln!(output, "Embedding device: {device}")?;
     writeln!(output, "Context tokens: {} / {budget}", packed.token_count)?;
     if format.explain {

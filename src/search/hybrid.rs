@@ -18,6 +18,8 @@ use crate::{ChunkLocation, CorpusReadError, corpus};
 /// Errors from searching and resolving a hybrid ranking.
 #[derive(Debug, thiserror::Error)]
 pub enum HybridError {
+    #[error("reranking hybrid results")]
+    Rerank(#[from] super::EmbeddingError),
     #[error("keyword index is missing or stale; run BM25 search to refresh it")]
     KeywordSnapshot,
     #[error(transparent)]
@@ -34,6 +36,19 @@ pub enum HybridError {
 pub struct HybridPassage {
     pub hit: FusedHit,
     pub text: String,
+    pub rerank_score: Option<f32>,
+}
+
+impl HybridPassage {
+    /// Return the logit for reranked passages or the fusion score for untouched candidates.
+    pub fn score(&self) -> f64 {
+        self.rerank_score
+            .map_or(
+                self.hit
+                    .score,
+                f64::from,
+            )
+    }
 }
 
 /// Hybrid results and the time spent in each ranking stage.
@@ -42,9 +57,10 @@ pub struct HybridSearch {
     pub keyword_time: Duration,
     pub vector_time: Duration,
     pub fusion_time: Duration,
+    pub rerank_time: Duration,
 }
 
-/// Retrieve and fuse up to 50 candidates from each scoped index.
+/// Retrieve, fuse and rerank up to 50 candidates from each scoped index.
 ///
 /// # Errors
 ///
@@ -57,10 +73,10 @@ pub fn search_hybrid(
     query_vector: &[f32; EMBEDDING_DIMENSIONS],
     scope: (&str, &[&str]),
     fusion: Fusion,
-    limit: usize,
+    reranker: &mut super::Nemotron,
 ) -> Result<HybridSearch, HybridError> {
     let keyword_snapshot = open_snapshot(data_dir)?.ok_or(HybridError::KeywordSnapshot)?;
-    let mut ranking = rank_hybrid(
+    let ranking = rank_hybrid(
         &keyword_snapshot.index,
         vector_index,
         query,
@@ -69,9 +85,6 @@ pub fn search_hybrid(
         fusion,
         DEFAULT_CANDIDATE_LIMIT,
     )?;
-    ranking
-        .hits
-        .truncate(limit);
 
     // Validate both ranked snapshots and resolve citations from the same read.
     let mut connection = corpus::open_for_read(data_dir).map_err(CorpusReadError::from)?;
@@ -86,9 +99,13 @@ pub fn search_hybrid(
     vector_index.verify_fingerprint(
         &VectorIndex::fingerprint_corpus(&transaction).map_err(CorpusReadError::from)?,
     )?;
-    ranking
-        .resolve(&transaction)
-        .map_err(HybridError::from)
+    let mut results = ranking.resolve(&transaction)?;
+    drop(transaction);
+
+    let started = Instant::now();
+    reranker.rerank(query, &mut results.passages)?;
+    results.rerank_time = started.elapsed();
+    Ok(results)
 }
 
 /// Owns ranked locations so evaluation can resolve them after all queries have run.
@@ -194,13 +211,18 @@ impl HybridRanking {
             .hits
             .into_iter()
             .zip(texts)
-            .map(|(hit, text)| HybridPassage { hit, text })
+            .map(|(hit, text)| HybridPassage {
+                hit,
+                text,
+                rerank_score: None,
+            })
             .collect();
         Ok(HybridSearch {
             passages,
             keyword_time: self.keyword_time,
             vector_time: self.vector_time,
             fusion_time: self.fusion_time,
+            rerank_time: Duration::ZERO,
         })
     }
 }

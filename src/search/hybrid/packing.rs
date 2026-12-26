@@ -165,6 +165,7 @@ mod tests {
 
     fn candidate(path: &str, text: &str) -> HybridPassage {
         HybridPassage {
+            rerank_score: None,
             hit: FusedHit {
                 location: ChunkLocation {
                     tenant_id: "tenant".into(),
@@ -194,6 +195,7 @@ mod tests {
             keyword_time: Duration::ZERO,
             vector_time: Duration::ZERO,
             fusion_time: Duration::ZERO,
+            rerank_time: Duration::ZERO,
         };
         let packed = ranked
             .pack(2, 5)

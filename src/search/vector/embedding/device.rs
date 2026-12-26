@@ -24,14 +24,14 @@ pub enum EmbeddingDevice {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Placement {
+pub(in crate::search) enum Placement {
     Cpu,
     Cuda,
     Mixed,
 }
 
 impl Placement {
-    pub(super) fn name(self) -> &'static str {
+    pub(in crate::search) fn name(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
             Self::Cuda => "cuda",
@@ -42,7 +42,7 @@ impl Placement {
 
 /// ONNX Runtime supports one environment per process. Keep it alive even when
 /// a session fails to open or the last encoder is dropped.
-pub(super) fn environment() -> Result<Environment, EmbeddingError> {
+pub(in crate::search) fn environment() -> Result<Environment, EmbeddingError> {
     static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
     let mut cached = ENVIRONMENT
         .lock()
@@ -65,6 +65,20 @@ pub(super) fn cuda_session(
     warmup: &Encoding,
     provider: ort::ep::CUDA,
 ) -> Result<(Session, Placement), EmbeddingError> {
+    profiled_session(
+        environment,
+        provider,
+        |builder| builder.commit_from_memory(model),
+        |session| run_embeddings(session, std::slice::from_ref(warmup)).map(|_| ()),
+    )
+}
+
+pub(in crate::search) fn profiled_session(
+    environment: &Environment,
+    provider: ort::ep::CUDA,
+    load: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<Session>,
+    warmup: impl FnOnce(&mut Session) -> Result<(), EmbeddingError>,
+) -> Result<(Session, Placement), EmbeddingError> {
     let builder = Session::builder(environment)?
         .with_no_environment_execution_providers()
         .map_err(ort::Error::from)?
@@ -75,16 +89,15 @@ pub(super) fn cuda_session(
         .map_err(|error| EmbeddingError::CudaUnavailable(error.to_string()))?;
 
     let profile = ProfileDirectory::create()?;
-    let mut session = builder
+    let mut builder = builder
         .with_profiling(
             profile
                 .0
                 .join("warmup"),
         )
-        .map_err(ort::Error::from)?
-        .commit_from_memory(model)
-        .map_err(cuda_startup_error)?;
-    run_embeddings(&mut session, std::slice::from_ref(warmup)).map_err(|error| match error {
+        .map_err(ort::Error::from)?;
+    let mut session = load(&mut builder).map_err(cuda_startup_error)?;
+    warmup(&mut session).map_err(|error| match error {
         EmbeddingError::Runtime(error) => cuda_startup_error(error),
         error => error,
     })?;
@@ -121,7 +134,7 @@ fn is_cuda_unavailable_message(message: &str) -> bool {
 }
 
 /// ORT surfaces CUDA allocation errors as runtime errors with backend-specific messages.
-pub(super) fn cuda_out_of_memory(error: &ort::Error) -> bool {
+pub(in crate::search) fn cuda_out_of_memory(error: &ort::Error) -> bool {
     is_cuda_out_of_memory_message(error.message())
 }
 

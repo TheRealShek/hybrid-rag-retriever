@@ -119,8 +119,9 @@ On restart, use only the committed active ID. Ignore abandoned staging directori
 1. Select one published corpus version and establish the tenant scope.
 2. Run BM25 through Tantivy and exact vector search independently. Each path restricts candidates to the tenant before choosing its top results. Otherwise, another tenant’s matches can crowd out every eligible result.
 3. Combine the ranked lists using min-max convex fusion by default (`alpha * norm(bm25) + (1 - alpha) * norm(vector)`, default `alpha = 0.5`). Weighted reciprocal rank fusion (`weight / (k + rank)`, starting at rank 1, default `k = 60`) remains available via `--fusion rrf`. A missing chunk contributes zero.
-4. Deduplicate results and fit the selected passages into the caller’s token budget. Preserve source attribution.
-5. With `--explain`, show each result’s source, rank in each list, fusion score and token count. Report time spent embedding the query, searching each index and combining results.
+4. Rescore the first 20 fused occurrences with Nemotron before deduplication. Keep the original fusion order on ties and leave the remaining occurrences in place for backfill and alternate citations.
+5. Deduplicate results and fit the selected passages into the caller’s token budget. Preserve source attribution.
+6. With `--explain`, show each result’s source, rank in each list, fusion score and token count. Report time spent embedding the query, searching each index and combining results.
 
 Implement a small reference BM25 scorer to learn how term frequency, document frequency and length normalization affect ranking. Use Tantivy for the serving path.
 
@@ -131,6 +132,8 @@ Implement a small reference BM25 scorer to learn how term frequency, document fr
 - Take 50 candidates per method. Default to `--fusion minmax` with `--alpha 0.5` (`alpha` in `0.0..=1.0`, weight on BM25; vector gets `1 - alpha`). Within each list, normalize scores to `[0, 1]` using that list's min and max; single-item or constant-score lists map every hit to `1.0`, and missing hits contribute `0.0`. Also support `--fusion rrf` with finite nonnegative weights via `--bm25-weight` and `--vector-weight` (default 1, at least one positive) and positive finite `--rrf-k` (default 60). Reject mixing RRF and min-max flags. A zero-weight list contributes no candidates. Merge by occurrence ID. Order each list by descending score, then ascending source ID, relative path and byte range, including ties at the cutoff. Compare depths 10, 50 and 100 on development questions.
 - Save the ranked lists before deduplication for evaluation. For delivery, keep the highest-ranked occurrence of identical original text and attach other eligible citations from the fused candidate list. Do not merge passages merely because they overlap.
 - Walk the deduplicated list until the result limit or candidate list is exhausted. Skip whole passages that do not fit and try later ones. Count the joined original passages separated by two newlines with the pinned tokenizer, without model special tokens. Return that text and its count. Citations and transport metadata are separate. This budget estimates context size for BGE. A downstream generator must check its own tokenizer. Return an empty list when nothing fits.
+
+Hybrid search and hybrid eval require `--features embeddings` and the Nemotron assets. Override the prefix size with `--rerank-depth` (1 to 100, capped by the available candidates). Reranked results use raw relevance logits for `score` and retain `fusion_score`. Unscored backfill retains its original score. Scores from these two groups are on different scales. Eval measures the new order before and after packing and includes text resolution and reranking in raw reranked latency.
 
 ## Local inference
 
@@ -143,6 +146,8 @@ The CLI accepts `--device cpu|cuda|auto` on `build-vectors`, vector or hybrid se
 Pin the local ONNX artifact, tokenizer and [BGE-small-en-v1.5 model revision](https://huggingface.co/BAAI/bge-small-en-v1.5) by digest. Use the model card’s English retrieval instruction on queries only, including its trailing space, `Represent this sentence for searching relevant passages: `. Reject queries exceeding 512 tokens including instruction and special tokens. Use the export’s declared input names and types, attention masks and batch padding. Select the first token of the last hidden state, then L2-normalize once. Reject an unexpected output shape, zero norm or non-finite output. Verify against fixed reference texts and vectors before indexing.
 
 Default to CPU. For CUDA, check [runtime compatibility](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html), enable [registration errors](https://docs.rs/ort/latest/ort/ep/struct.ExecutionProviderDispatch.html#method.error_on_failure) and verify GPU execution with a profiled warm-up. Report actual placement, including mixed execution. Explicit `cuda` fails if acceleration is unavailable. In `auto`, warn and retry on CPU if CUDA is unavailable. Vector builds default to batches of 16 and accept `--batch-size` from 1 to 64. On GPU memory exhaustion halve the failed batch down to one, then fall back only in `auto`. Fail other inference errors without publishing. Never label a fallback run as a GPU benchmark.
+
+Prepare the [Nemotron reranker](https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2) with `uv run scripts/setup-reranker.py`. The script verifies the [pinned ONNX export](https://huggingface.co/cstr/llama-nemotron-rerank-1b-v2-ONNX/tree/95ac12933280c08073233eccd72cb8f7c8c040de) and prepares mixed precision for CUDA. CPU uses FP32. Both use one session per command and follow the same device selection and fallback rules as BGE. Missing or corrupt assets fail the requested rerank. No corpus or vector snapshot changes are needed.
 
 Benchmark on the development machine with an i7-12650H, 16 GB RAM and an RTX 3060 Laptop GPU with 6 GB VRAM. Verify runtime compatibility before testing CUDA. Compare cold starts, warm single-query latency, ingestion throughput, peak RAM and VRAM, numerical differences and retrieval quality. Try batches of 1, 8, 16, 32 and 64 where memory permits.
 
@@ -279,4 +284,4 @@ Optional experiments in this phase include tenant-specific BM25 statistics, GPU 
 
 ## Outside the initial scope
 
-Answer generation, LLM-generated context, reranking, GraphRAG, PDF parsing, source-code-specific retrieval, per-query routing, custom GPU kernels, distributed operation, authentication infrastructure, model fine-tuning and a dashboard are out of scope.
+Answer generation, LLM-generated context, GraphRAG, PDF parsing, source-code-specific retrieval, per-query routing, custom GPU kernels, distributed operation, authentication infrastructure, model fine-tuning and a dashboard are out of scope.

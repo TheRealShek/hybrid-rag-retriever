@@ -1,7 +1,7 @@
 #[cfg(feature = "embeddings")]
 mod build;
 #[cfg(feature = "embeddings")]
-mod embedding;
+pub(super) mod embedding;
 
 #[cfg(feature = "embeddings")]
 pub use build::{VectorBuildError, VectorCorpusError};
