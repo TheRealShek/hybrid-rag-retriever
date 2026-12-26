@@ -4,11 +4,11 @@ mod discovery;
 mod files;
 mod parsing;
 
-pub(crate) use chunking::assemble_index_text;
 pub use chunking::{
     Chunk, ChunkError, Chunker, DEFAULT_KEYWORD_CONTEXT, DEFAULT_MAX_TOKENS,
     DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
 };
+pub(crate) use chunking::{assemble_index_text, hash_length_delimited};
 pub use discovery::{DiscoveredSource, DiscoveryError, discover_source};
 pub use parsing::{BlockKind, DocumentBlock, DocumentFormat, ParsedDocument, parse_document};
 

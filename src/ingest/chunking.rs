@@ -1783,7 +1783,7 @@ fn max_fitting_index(
 
 /// Hash `parts` with an 8-byte little-endian length prefix before each slice so
 /// moving bytes between fields always changes the BLAKE3 digest.
-pub(super) fn hash_length_delimited(parts: &[&[u8]]) -> [u8; 32] {
+pub(crate) fn hash_length_delimited(parts: &[&[u8]]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     for part in parts {
         hasher.update(&(part.len() as u64).to_le_bytes());

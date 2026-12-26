@@ -304,3 +304,17 @@ On full `dev` (105 questions, 93 answerable), compared heading-only 512-token ch
 | 464 base, label inside 512 | 0.6022 / 0.4608 | 0.6290 / 0.5050 | 0.7688 / 0.6300 | 0.7688 / 0.6199 |
 
 On identical ranges, the labels raised vector MRR by 0.0225 and candidate Recall@50 by 0.0484. BM25 recall rose and MRR fell. Against the heading-only 512-token baseline, the labeled configuration gained 0.0054 hybrid Recall@5 and lost 0.0072 hybrid MRR. A fresh rebuild from the frozen cache reproduced the labeled scores, with all 8,266 rendered chunks within 512 tokens and all source ranges intact. Generating the original 6,635 unique labels took about 68 minutes. The frozen rebuild reused every label. Held-out questions were excluded.
+
+### Separate BM25 label field
+
+The current BM25 default weights the label field at `0.40` relative to heading and passage at `1.0`. These BM25-only runs used the same 8,266 passages and fitted labels across configurations, with 50 candidates and five results. Combined text is the former single-field baseline. We compared `0.25` and `0.50` on dev and held-out before selecting and measuring `0.40` as a compromise. Its held-out score is a follow-up measurement on the same split.
+
+| BM25 input | Label weight | Dev Recall@5 / Hit@5 / MRR / nDCG@5 | Held-out Recall@5 / Hit@5 / MRR / nDCG@5 |
+|---|---:|---:|---:|
+| Heading and passage | 0 | 0.5860 / 0.6344 / 0.4782 / 0.4920 | 0.6282 / 0.6667 / 0.4849 / 0.5251 |
+| Combined text | Combined | 0.6022 / 0.6559 / 0.4608 / 0.4885 | 0.6667 / 0.6923 / 0.4944 / 0.5573 |
+| Separate label | 0.25 | 0.6129 / 0.6667 / 0.4833 / 0.5042 | 0.6667 / 0.6923 / 0.5573 / 0.6045 |
+| Separate label | 0.40 | 0.6237 / 0.6774 / 0.4840 / 0.5081 | 0.6410 / 0.6667 / 0.5289 / 0.5736 |
+| Separate label | 0.50 | 0.6183 / 0.6667 / 0.4879 / 0.5087 | 0.6795 / 0.7179 / 0.5295 / 0.5897 |
+
+At `0.40`, error-code Hit@5 was unchanged on dev (8/9) and held-out (3/4). The default attained the highest dev Recall@5 and Hit@5 among these runs. On held-out, it ranked evidence earlier on average than combined text but had one fewer question with a top-five hit. The `0.25` and `0.50` runs used a prototype that reproduced the heading-only candidate order and scores exactly. The `0.40` run used the production CLI and rebuilt both copied indexes from their existing SQLite data.

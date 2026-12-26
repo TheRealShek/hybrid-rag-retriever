@@ -131,6 +131,8 @@ pub(crate) struct StoredChunk<'a> {
     pub(crate) chunk_index: u64,
     pub(crate) heading_path_json: String,
     pub(crate) context_prefix: String,
+    pub(crate) keyword_input_hash: Vec<u8>,
+    pub(crate) document_config_hash: Option<Vec<u8>>,
     pub(crate) code_language: Option<String>,
     pub(crate) token_count: usize,
     pub(crate) text: &'a str,
@@ -150,8 +152,9 @@ where
     )?;
     let mut chunks = connection.prepare_cached(
         "SELECT chunk_index, start_byte, end_byte, heading_path_json,
-                context_prefix, code_language, token_count
-         FROM chunks
+                context_prefix, code_language, token_count, keyword_input_hash, config_hash
+         FROM chunks LEFT JOIN document_chunk_state
+             USING (tenant_id, source_id, relative_path, revision)
          WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4
          ORDER BY chunk_index",
     )?;
@@ -213,6 +216,8 @@ fn read_chunk<'a>(
         chunk_index: row.get::<_, i64>(0)? as u64,
         heading_path_json: row.get(3)?,
         context_prefix: row.get(4)?,
+        keyword_input_hash: row.get(7)?,
+        document_config_hash: row.get(8)?,
         code_language: row.get(5)?,
         token_count: row.get::<_, i64>(6)? as usize,
         text,

@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use hrr::{
-    ChunkLocation, DEFAULT_CONTEXT_BUDGET, HybridError, HybridSearch, KeywordError, PackedContext,
-    search_hybrid,
+    ChunkLocation, DEFAULT_CONTEXT_BUDGET, HybridError, HybridSearch, KeywordError, KeywordIndex,
+    PackedContext, search_hybrid,
 };
 
 use super::args::{DeviceChoice, HybridOptions, VectorOptions};
@@ -59,6 +59,9 @@ pub(crate) fn search(
         .fusion()
         .map_err(CliExit::invalid)?;
     let index = open_snapshot(data_dir, vector.snapshot)?;
+    if !KeywordIndex::is_up_to_date(data_dir).context("checking keyword index")? {
+        KeywordIndex::build_from_sqlite(data_dir).context("rebuilding keyword index")?;
+    }
     let mut encoder = encoder(vector.device)?;
 
     let started = Instant::now();

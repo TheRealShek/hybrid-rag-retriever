@@ -62,6 +62,41 @@ fn cached_context_updates_index_inputs_without_changing_source_bytes() {
         String::from_utf8_lossy(&first.stderr)
     );
     let fingerprint = fs::read(&index).unwrap();
+
+    let search = |query| {
+        let result = Command::new(env!("CARGO_BIN_EXE_hrr"))
+            .arg("--data-dir")
+            .arg(&data)
+            .args([
+                "--json", "search", query, "--tenant", "ws", "--source", "book",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result
+                .status
+                .success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    let label_hit = search("firstlabel");
+    let body_hit = search("Original");
+    let label_score = label_hit["results"][0]["score"]
+        .as_f64()
+        .unwrap();
+    let body_score = body_hit["results"][0]["score"]
+        .as_f64()
+        .unwrap();
+    assert!((label_score / body_score - 0.40).abs() < 1e-6);
+
+    let combined_hit = search("Original firstlabel");
+    let combined_score = combined_hit["results"][0]["score"]
+        .as_f64()
+        .unwrap();
+    assert!((combined_score - (body_score + label_score)).abs() < 1e-6);
+
     let repeated = ingest();
     assert!(
         repeated

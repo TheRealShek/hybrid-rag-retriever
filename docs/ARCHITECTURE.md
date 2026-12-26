@@ -145,22 +145,22 @@ flowchart LR
     Keep --> Chunk["Chunker: recount tokens & BLAKE3 hash inputs"]
     Split --> Chunk
     Chunk --> Cite["Citation: revision, full heading path, [start, end)"]
-    Chunk --> Input["Index input: optional label + heading context + original passage"]
+    Chunk --> Input["Index components: optional label, heading context, original passage"]
 ```
 
 ### 4.3 Keyword search (Phase 2)
 
-After a committed import, `hrr ingest` compares `keyword-index/corpus.blake3` against `corpus.sqlite3` and rebuilds Tantivy atomically if missing or stale. `hrr search` and `hrr eval` run the same check under `flock`, then apply mandatory tenant and optional source restrictions as zero-score filters before ranking BM25.
+Ingest and the CLI search and evaluation paths rebuild the Tantivy index under the publication lock when the format or corpus fingerprint is stale. The builder reads the fitted label and heading context from the stored prefix. It distinguishes contextual ingestion using the document configuration and input hash, which also preserves headings containing line breaks. The query applies mandatory tenant and optional source restrictions as zero-score filters. A single Tantivy query sums the passage field score, including heading context when enabled, and `0.40` times the separate label field score.
 
 ```mermaid
 flowchart LR
     DB["corpus.sqlite3 (read snapshot)"] --> FP["Compute corpus BLAKE3 fingerprint"]
-    FP --> Check{"Matches keyword-index/corpus.blake3?"}
+    FP --> Check{"Current index format and corpus fingerprint?"}
     Check -->|No| Rebuild["Lock, stage Tantivy index, verify, RENAME_EXCHANGE"]
     Check -->|Yes| Open["Open pinned ReloadPolicy::Manual reader"]
     Rebuild --> Open
     Open --> Filter["Apply mandatory tenant + optional source filter"]
-    Filter --> Rank["Score BM25 (deterministic tie-break)"]
+    Filter --> Rank["Score BM25 (passage + 0.40 × label)"]
 ```
 
 ### 4.4 Embeddings and vector search (Phase 3)

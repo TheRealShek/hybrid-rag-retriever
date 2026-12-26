@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::TransactionBehavior;
 use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
 use tantivy::collector::{Collector, SegmentCollector};
-use tantivy::query::{BooleanQuery, ConstScoreQuery, Occur, Query, TermQuery};
+use tantivy::query::{BooleanQuery, BoostQuery, ConstScoreQuery, Occur, Query, TermQuery};
 use tantivy::schema::{
     BytesOptions, Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions,
     Value,
@@ -27,7 +27,7 @@ use tantivy::{
 
 use super::compare_ranked_hits;
 use crate::corpus::{self, ChunkLocation, CorpusReadError, corpus_fingerprint};
-use crate::ingest::assemble_index_text;
+use crate::ingest::{assemble_index_text, hash_length_delimited};
 
 /// Subdirectory inside `--data-dir` holding the Tantivy keyword index.
 pub const KEYWORD_INDEX_DIR: &str = "keyword-index";
@@ -37,6 +37,8 @@ pub const SIMPLE_LOWER_TOKENIZER: &str = "simple_lower";
 
 const WRITER_HEAP_BYTES: usize = 50_000_000;
 const FINGERPRINT_FILE: &str = "corpus.blake3";
+const INDEX_FORMAT_PREFIX: &str = "2:";
+const SEARCH_LABEL_WEIGHT: Score = 0.40;
 const LOCK_FILE: &str = "keyword-index.lock";
 
 /// One chunk record to insert into a [`KeywordIndex`].
@@ -120,6 +122,7 @@ struct KeywordSchema {
     heading_path_json: Field,
     token_count: Field,
     index_text: Field,
+    search_label: Option<Field>,
 }
 
 impl KeywordSchema {
@@ -140,10 +143,9 @@ impl KeywordSchema {
         let text_indexing = TextFieldIndexing::default()
             .set_tokenizer(SIMPLE_LOWER_TOKENIZER)
             .set_index_option(IndexRecordOption::WithFreqs);
-        let index_text = builder.add_text_field(
-            "index_text",
-            TextOptions::default().set_indexing_options(text_indexing),
-        );
+        let text_options = TextOptions::default().set_indexing_options(text_indexing);
+        let index_text = builder.add_text_field("index_text", text_options.clone());
+        let search_label = builder.add_text_field("search_label", text_options);
 
         let fields = Self {
             tenant_id,
@@ -156,6 +158,7 @@ impl KeywordSchema {
             heading_path_json,
             token_count,
             index_text,
+            search_label: Some(search_label),
         };
         (builder.build(), fields)
     }
@@ -178,10 +181,13 @@ impl KeywordSchema {
             heading_path_json: field("heading_path_json")?,
             token_count: field("token_count")?,
             index_text: field("index_text")?,
+            search_label: schema
+                .get_field("search_label")
+                .ok(),
         })
     }
 
-    fn to_document(self, entry: &KeywordDocument<'_>) -> TantivyDocument {
+    fn to_document(self, entry: &KeywordDocument<'_>, search_label: &str) -> TantivyDocument {
         let mut document = TantivyDocument::default();
         document.add_text(self.tenant_id, entry.tenant_id);
         document.add_text(self.source_id, entry.source_id);
@@ -203,6 +209,12 @@ impl KeywordSchema {
         document.add_text(self.heading_path_json, entry.heading_path_json);
         document.add_u64(self.token_count, entry.token_count as u64);
         document.add_text(self.index_text, entry.index_text);
+        if let Some(field) = self
+            .search_label
+            .filter(|_| !search_label.is_empty())
+        {
+            document.add_text(field, search_label);
+        }
         document
     }
 
@@ -268,7 +280,7 @@ impl KeywordIndex {
 
         let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
         for entry in documents {
-            writer.add_document(fields.to_document(entry))?;
+            writer.add_document(fields.to_document(entry, ""))?;
         }
         writer.commit()?;
         drop(writer);
@@ -427,21 +439,43 @@ impl KeywordIndex {
 
         // Nest text SHOULD clauses inside a required MUST sub-query so scope filters
         // never turn term matching optional.
-        let text_clauses: Vec<(Occur, Box<dyn Query>)> = terms
-            .into_iter()
-            .map(|term_text| {
-                let term = Term::from_field_text(
-                    self.fields
-                        .index_text,
-                    &term_text,
-                );
+        let field_query = |field| {
+            BooleanQuery::new(
+                terms
+                    .iter()
+                    .map(|term_text| {
+                        let term = Term::from_field_text(field, term_text);
+                        (
+                            Occur::Should,
+                            Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs))
+                                as Box<dyn Query>,
+                        )
+                    })
+                    .collect(),
+            )
+        };
+
+        let body_query = field_query(
+            self.fields
+                .index_text,
+        );
+        let text_query = if let Some(field) = self
+            .fields
+            .search_label
+        {
+            BooleanQuery::new(vec![
+                (Occur::Should, Box::new(body_query)),
                 (
                     Occur::Should,
-                    Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs)) as Box<dyn Query>,
-                )
-            })
-            .collect();
-        let text_query = BooleanQuery::new(text_clauses);
+                    Box::new(BoostQuery::new(
+                        Box::new(field_query(field)),
+                        SEARCH_LABEL_WEIGHT,
+                    )),
+                ),
+            ])
+        } else {
+            body_query
+        };
 
         let tenant_term = Term::from_field_text(
             self.fields
@@ -620,38 +654,68 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
         let keyword_context = corpus::keyword_context_enabled(&transaction)?;
         let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
         corpus::visit_chunks(&transaction, |chunk| -> Result<(), KeywordError> {
-            let prefix = if keyword_context {
-                chunk
-                    .context_prefix
-                    .as_str()
-            } else {
-                ""
+            let render = |prefix| {
+                assemble_index_text(
+                    prefix,
+                    chunk
+                        .code_language
+                        .as_deref(),
+                    chunk.text,
+                )
             };
-            let index_text = assemble_index_text(
-                prefix,
-                chunk
-                    .code_language
-                    .as_deref(),
-                chunk.text,
-            );
+            let (index_text, search_label) = if keyword_context {
+                let prefix = chunk
+                    .context_prefix
+                    .as_str();
+                let full_text = render(prefix);
+
+                // Label ingestion hashes the complete text with the base chunker config,
+                // while document state records the config enriched with the label cache.
+                let has_label = !prefix.is_empty()
+                    && chunk
+                        .document_config_hash
+                        .as_deref()
+                        .is_some_and(|config| {
+                            hash_length_delimited(&[b"keyword", config, full_text.as_bytes()])
+                                != chunk
+                                    .keyword_input_hash
+                                    .as_slice()
+                        });
+                if has_label {
+                    let (label, headings) = prefix
+                        .split_once('\n')
+                        .unwrap_or((prefix, ""));
+                    (render(headings), label)
+                } else {
+                    (full_text, "")
+                }
+            } else {
+                (render(""), "")
+            };
             let location = chunk.location;
-            writer.add_document(fields.to_document(&KeywordDocument {
-                tenant_id: location.tenant_id,
-                source_id: location.source_id,
-                relative_path: location.relative_path,
-                revision: location.revision,
-                chunk_index: chunk.chunk_index,
-                range: location.start_byte..location.end_byte,
-                heading_path_json: &chunk.heading_path_json,
-                token_count: chunk.token_count,
-                index_text: &index_text,
-            }))?;
+            writer.add_document(fields.to_document(
+                &KeywordDocument {
+                    tenant_id: location.tenant_id,
+                    source_id: location.source_id,
+                    relative_path: location.relative_path,
+                    revision: location.revision,
+                    chunk_index: chunk.chunk_index,
+                    range: location.start_byte..location.end_byte,
+                    heading_path_json: &chunk.heading_path_json,
+                    token_count: chunk.token_count,
+                    index_text: &index_text,
+                },
+                search_label,
+            ))?;
             Ok(())
         })?;
         writer.commit()?;
         drop(writer);
         drop(index);
-        fs::write(staging_dir.join(FINGERPRINT_FILE), &fingerprint)?;
+        fs::write(
+            staging_dir.join(FINGERPRINT_FILE),
+            format!("{INDEX_FORMAT_PREFIX}{fingerprint}"),
+        )?;
         verify_hrr_index_dir(&staging_dir)?;
         Ok(())
     })();
@@ -734,9 +798,10 @@ fn stored_fingerprint(data_dir: &Path) -> Option<String> {
         .join(FINGERPRINT_FILE);
     fs::read_to_string(fingerprint_path)
         .ok()
-        .map(|text| {
+        .and_then(|text| {
             text.trim()
-                .to_owned()
+                .strip_prefix(INDEX_FORMAT_PREFIX)
+                .map(str::to_owned)
         })
 }
 
