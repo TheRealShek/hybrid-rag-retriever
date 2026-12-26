@@ -117,40 +117,94 @@ impl From<DeviceChoice> for hrr::EmbeddingDevice {
 }
 
 #[cfg(feature = "embeddings")]
+#[derive(Clone, Copy, Default, ValueEnum)]
+pub(crate) enum FusionChoice {
+    Rrf,
+    #[default]
+    Minmax,
+}
+
+#[cfg(feature = "embeddings")]
 #[derive(clap::Args)]
 pub(crate) struct HybridOptions {
     /// Maximum tokens of joined text in hybrid mode (default 1024).
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=hrr::MAX_CONTEXT_BUDGET as i64))]
     pub(crate) budget: Option<u16>,
-    /// BM25 weight for hybrid ranking (default 1).
+    /// Fusion method for hybrid ranking (default minmax).
+    #[arg(long, value_enum)]
+    pub(crate) fusion: Option<FusionChoice>,
+    /// BM25 weight in `0.0..=1.0` for `--fusion minmax` (default 0.5; vector gets `1 - alpha`).
+    #[arg(long)]
+    pub(crate) alpha: Option<f64>,
+    /// BM25 weight for `--fusion rrf` (default 1).
     #[arg(long)]
     pub(crate) bm25_weight: Option<f32>,
-    /// Vector weight for hybrid ranking (default 1).
+    /// Vector weight for `--fusion rrf` (default 1).
     #[arg(long)]
     pub(crate) vector_weight: Option<f32>,
-    /// RRF rank constant k for hybrid ranking (default 60).
+    /// RRF rank constant k for `--fusion rrf` (default 60).
     #[arg(long)]
     pub(crate) rrf_k: Option<f64>,
 }
 
 #[cfg(feature = "embeddings")]
 impl HybridOptions {
-    pub(crate) fn fusion(&self) -> Result<hrr::WeightedRrf, anyhow::Error> {
-        let fusion = hrr::WeightedRrf::new(
-            self.bm25_weight
-                .unwrap_or(1.0),
-            self.vector_weight
-                .unwrap_or(1.0),
-        )?;
-        match self.rrf_k {
-            Some(k) => Ok(fusion.with_rank_constant(k)?),
-            None => Ok(fusion),
+    pub(crate) fn fusion(&self) -> Result<hrr::Fusion, anyhow::Error> {
+        match self
+            .fusion
+            .unwrap_or_default()
+        {
+            FusionChoice::Rrf => {
+                if self
+                    .alpha
+                    .is_some()
+                {
+                    anyhow::bail!("--alpha requires --fusion minmax");
+                }
+                let fusion = hrr::WeightedRrf::new(
+                    self.bm25_weight
+                        .unwrap_or(1.0),
+                    self.vector_weight
+                        .unwrap_or(1.0),
+                )?;
+                let fusion = match self.rrf_k {
+                    Some(k) => fusion.with_rank_constant(k)?,
+                    None => fusion,
+                };
+                Ok(hrr::Fusion::Rrf(fusion))
+            }
+            FusionChoice::Minmax => {
+                if self
+                    .bm25_weight
+                    .is_some()
+                    || self
+                        .vector_weight
+                        .is_some()
+                    || self
+                        .rrf_k
+                        .is_some()
+                {
+                    anyhow::bail!(
+                        "--bm25-weight, --vector-weight, and --rrf-k cannot be used with --fusion minmax"
+                    );
+                }
+                let alpha = self
+                    .alpha
+                    .unwrap_or(hrr::DEFAULT_CONVEX_ALPHA);
+                Ok(hrr::Fusion::MinMax(hrr::MinMaxConvex::new(alpha)?))
+            }
         }
     }
 
     pub(crate) fn is_set(&self) -> bool {
         self.budget
             .is_some()
+            || self
+                .fusion
+                .is_some()
+            || self
+                .alpha
+                .is_some()
             || self
                 .bm25_weight
                 .is_some()

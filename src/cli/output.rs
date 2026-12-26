@@ -62,8 +62,8 @@ pub(super) fn write_hybrid_eval_report(
     )?;
     writeln!(
         output,
-        "\nHybrid packing budget={} bm25_weight={} vector_weight={}",
-        hybrid.budget, hybrid.bm25_weight, hybrid.vector_weight,
+        "\nHybrid packing budget={} fusion={} bm25_weight={} vector_weight={}",
+        hybrid.budget, hybrid.fusion, hybrid.bm25_weight, hybrid.vector_weight,
     )?;
     write_eval_mode(&mut output, &hybrid.packed, eval.result_limit)?;
     writeln!(

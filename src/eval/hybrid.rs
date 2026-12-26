@@ -12,23 +12,23 @@ use super::{
     score_with_citations_and_docs,
 };
 use crate::search::{
-    BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, HybridError, HybridRanking, HybridSearch,
-    MAX_CONTEXT_BUDGET, PackedContext, PackingError, VectorIndex, WeightedRrf,
-    load_context_tokenizer, rank_hybrid,
+    BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, Fusion, HybridError, HybridRanking, HybridSearch,
+    MAX_CONTEXT_BUDGET, PackedContext, PackingError, VectorIndex, load_context_tokenizer,
+    rank_hybrid,
 };
 use crate::{ChunkLocation, CorpusReadError, corpus};
 
 /// The same fusion and packing settings used by hybrid CLI search.
 #[derive(Clone, Copy, Debug)]
 pub struct HybridEvalOptions {
-    pub fusion: WeightedRrf,
+    pub fusion: Fusion,
     pub budget: usize,
 }
 
 impl Default for HybridEvalOptions {
     fn default() -> Self {
         Self {
-            fusion: WeightedRrf::default(),
+            fusion: Fusion::default(),
             budget: DEFAULT_CONTEXT_BUDGET,
         }
     }
@@ -65,8 +65,11 @@ pub struct HybridEvalReport {
 #[derive(Clone, Debug, Serialize)]
 pub struct HybridPackingReport {
     pub budget: usize,
-    pub bm25_weight: f32,
-    pub vector_weight: f32,
+    pub fusion: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<f64>,
+    pub bm25_weight: f64,
+    pub vector_weight: f64,
     pub packed: ModeReport,
     pub lost_spans: usize,
     pub gained_spans: usize,
@@ -323,6 +326,13 @@ fn evaluate_packing(
         aggregate_mode_report("hybrid", raw),
         HybridPackingReport {
             budget: options.budget,
+            fusion: options
+                .fusion
+                .name()
+                .to_owned(),
+            alpha: options
+                .fusion
+                .alpha(),
             bm25_weight,
             vector_weight,
             packed: aggregate_mode_report("hybrid_packed", packed_metrics),

@@ -27,8 +27,9 @@ pub use search::{
     VectorBuildError, VectorCorpusError, search_hybrid,
 };
 pub use search::{
-    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_CANDIDATE_LIMIT, DEFAULT_RRF_K,
-    FusedHit, InvalidRrfRankConstant, InvalidRrfWeights, KEYWORD_INDEX_DIR, KeywordDocument,
-    KeywordError, KeywordHit, KeywordIndex, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, VectorDocument,
+    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_CANDIDATE_LIMIT,
+    DEFAULT_CONVEX_ALPHA, DEFAULT_RRF_K, FusedHit, Fusion, InvalidConvexAlpha,
+    InvalidRrfRankConstant, InvalidRrfWeights, KEYWORD_INDEX_DIR, KeywordDocument, KeywordError,
+    KeywordHit, KeywordIndex, MinMaxConvex, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, VectorDocument,
     VectorError, VectorHit, VectorIndex, VectorOccurrence, WeightedRrf, tokenize_simple,
 };

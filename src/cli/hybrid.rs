@@ -64,7 +64,7 @@ pub(crate) fn search(
         format,
         embedding_time,
         encoder.device(),
-        fusion.weights(),
+        fusion,
     )
     .context("writing hybrid search results")?;
     Ok(ExitCode::SUCCESS)
@@ -77,8 +77,9 @@ fn write_results(
     format: SearchOutput,
     embedding_time: Duration,
     device: &str,
-    weights: (f32, f32),
+    fusion: hrr::Fusion,
 ) -> io::Result<()> {
+    let weights = fusion.weights();
     let mut output = io::stdout().lock();
     let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
     if format.json {
@@ -111,6 +112,8 @@ fn write_results(
                 "context": packed.context,
                 "token_count": packed.token_count,
                 "budget": budget,
+                "fusion": fusion.name(),
+                "alpha": fusion.alpha(),
                 "bm25_weight": weights.0,
                 "vector_weight": weights.1,
                 "embedding_ms": ms(embedding_time),
@@ -188,8 +191,10 @@ fn write_results(
     if format.explain {
         writeln!(
             output,
-            "Weights\n  bm25: {}\n  vector: {}\n",
-            weights.0, weights.1
+            "Fusion: {}\nWeights\n  bm25: {}\n  vector: {}\n",
+            fusion.name(),
+            weights.0,
+            weights.1
         )?;
         writeln!(
             output,

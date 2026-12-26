@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use super::vector::EMBEDDING_DIMENSIONS;
 use super::{
-    DEFAULT_CANDIDATE_LIMIT, FusedHit, KeywordError, KeywordIndex, VectorCorpusError, VectorError,
-    VectorIndex, WeightedRrf, open_snapshot,
+    DEFAULT_CANDIDATE_LIMIT, FusedHit, Fusion, KeywordError, KeywordIndex, VectorCorpusError,
+    VectorError, VectorIndex, open_snapshot,
 };
 use crate::{ChunkLocation, CorpusReadError, corpus};
 
@@ -56,7 +56,7 @@ pub fn search_hybrid(
     query: &str,
     query_vector: &[f32; EMBEDDING_DIMENSIONS],
     scope: (&str, &[&str]),
-    fusion: WeightedRrf,
+    fusion: Fusion,
     limit: usize,
 ) -> Result<HybridSearch, HybridError> {
     let keyword_snapshot = open_snapshot(data_dir)?.ok_or(HybridError::KeywordSnapshot)?;
@@ -105,7 +105,7 @@ pub(crate) fn rank_hybrid(
     query: &str,
     query_vector: &[f32; EMBEDDING_DIMENSIONS],
     scope: (&str, &[&str]),
-    fusion: WeightedRrf,
+    fusion: Fusion,
     candidate_limit: usize,
 ) -> Result<HybridRanking, HybridError> {
     let (tenant, sources) = scope;
@@ -123,14 +123,17 @@ pub(crate) fn rank_hybrid(
     let vector_time = started.elapsed();
 
     let started = Instant::now();
-    let fused = fusion.fuse(
+    let fused = fusion.fuse_scored(
         bm25.iter()
-            .map(super::KeywordHit::location),
+            .map(|hit| (hit.location(), f64::from(hit.score))),
         vectors
             .iter()
             .map(|hit| {
-                hit.occurrence
-                    .borrowed()
+                (
+                    hit.occurrence
+                        .borrowed(),
+                    f64::from(hit.score),
+                )
             }),
     );
     let fusion_time = started.elapsed();

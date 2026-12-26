@@ -227,7 +227,7 @@ pub(super) fn run_eval_cmd(
         }
         if hybrid.is_set() {
             return Err(CliExit::invalid(anyhow::anyhow!(
-                "--budget, --bm25-weight, and --vector-weight require hybrid in the evaluation modes"
+                "--budget, --fusion, --alpha, --bm25-weight, --vector-weight, and --rrf-k require hybrid in the evaluation modes"
             )));
         }
 
