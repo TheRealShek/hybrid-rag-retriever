@@ -1,10 +1,10 @@
 # Retrieval Experiments (Phase 4)
 
-> **Current default & authoritative scores (`human_verified`, 150 questions):** `max_tokens=512`, `overlap=0`, vector-only heading context (BM25 body-only), `d=50`, `k=60`, `w=1:1`, `budget=2048`.
-> - **`dev` (105, `hybrid` raw):** R@5 **`0.7151`**, Hit@5 **`0.7527`**, MRR **`0.5250`**, nDCG@5 **`0.5934`** (0 lost / 0 gained packed)
-> - **`held_out` (45, `hybrid` raw):** R@5 **`0.7051`**, Hit@5 **`0.7436`**, MRR **`0.4969`**, nDCG@5 **`0.5769`** (0 lost / 0 gained packed)
+> **Current default & authoritative scores (`human_verified`, 150 questions):** `max_tokens=512`, `overlap=0`, heading context in both BM25 and vectors (`keyword_context=true`), `d=50`, `fusion=minmax`, `alpha=0.5`, `budget=2048` (`corpus_fingerprint=95d1aaaeafdb`, `questions_blake3=82cf9b5a2ad8`, CPU).
+> - **`dev` (105, `hybrid` raw):** R@5 **`0.7043`**, Hit@5 **`0.7527`**, MRR **`0.5568`**, nDCG@5 **`0.5813`** (0 lost / 0 gained packed)
+> - **`held_out` (45, `hybrid` raw):** R@5 **`0.7051`**, Hit@5 **`0.7436`**, MRR **`0.5151`**, nDCG@5 **`0.5664`** (0 lost / 0 gained packed)
 >
-> See [Re-measurement on `human_verified` labels](#re-measurement-on-human_verified-labels-512-tokens-vector-only-heading-context-budget2048) for full tables. The sweeps below document the tuning path on the earlier draft labels.
+> See [Sweep 8: Min-max convex fusion vs. RRF](#sweep-8-min-max-convex-fusion-vs-rrf-current-default) for full tables. Earlier sweeps below document the tuning path on previous labels and defaults.
 
 Controlled, single-knob experiments on the **105-question dev split** (`93` answerable, `12` unanswerable, `~1.08%` per answerable question) from [evals/questions.jsonl](../evals/questions.jsonl), run against the `11,327`-chunk corpus (`experiments/baseline.toml`, `--release --locked --features embeddings --device cuda`, actual placement `cuda+cpu`).
 
@@ -252,3 +252,20 @@ After auditing all 150 draft questions (`llm_draft_verified_offsets` -> `human_v
 - **`dev` and `held_out` now align:** Hybrid R@5 gap shrank from `18.7` pts (`0.7258` vs `0.5385`) to **`1.0` pt** (`0.7151` vs `0.7051`).
 - **`nDCG@5` boundary exclusions:** `5` `dev` items (`dev-07, 09, 21, 45, 75`) and `3` `held_out` items (`hold-19, 26, 31`) cross a `512`-token chunk boundary, so `nDCG@5` excludes them (`Recall@5`, `Hit@5`, and `MRR` have zero exclusions).
 - **Packing:** zero spans lost or gained at `budget=2048` on both splits.
+
+## Sweep 8: Min-max convex fusion vs. RRF (current default)
+
+Evaluated on the latest `kwctx-true-512` corpus (`max_tokens=512`, `keyword_context=true`, `8,000` chunks, `corpus_fingerprint=95d1aaaeafdb`) and `evals/questions.jsonl` (`questions_blake3=82cf9b5a2ad8`, after `882f46b` and `3a964f0` whitespace-gap bridging), `budget=2048`, `device=cpu`.
+
+| Split | Method | Run ID | R@5 | Hit@5 | MRR | nDCG@5 | Packed MRR | `error_code` | `concept` | `paraphrase` | `multi_pass.` |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `dev` (105) | `rrf` (`k=60, w=1:1`) | [p4-kwctx1-rrf-dev-b2048](../experiments/results/eval/20261226T0908Z-56d0dad-p4-kwctx1-rrf-dev-b2048.json) | 0.6989 | 0.7419 | 0.5475 | **0.5818** | 0.5287 | **0.889** | 0.925 | 0.188 | **0.350** |
+| `dev` (105) | **`minmax` (`alpha=0.5`)** | [p4-kwctx1-minmax-a05-dev-b2048](../experiments/results/eval/20261226T0908Z-56d0dad-p4-kwctx1-minmax-a05-dev-b2048.json) | **0.7043** | **0.7527** | **0.5568** | 0.5813 | **0.5416** | 0.667 | **0.975** | **0.281** | **0.350** |
+| `held_out` (45) | `rrf` (`k=60, w=1:1`) | [p4-kwctx1-rrf-heldout-b2048](../experiments/results/eval/20261226T0908Z-56d0dad-p4-kwctx1-rrf-heldout-b2048.json) | 0.6795 | 0.7179 | **0.5170** | 0.5649 | **0.4893** | **0.750** | **0.688** | **0.500** | **0.250** |
+| `held_out` (45) | **`minmax` (`alpha=0.5`)** | [p4-kwctx1-minmax-a05-heldout-b2048](../experiments/results/eval/20261226T0908Z-56d0dad-p4-kwctx1-minmax-a05-heldout-b2048.json) | **0.7051** | **0.7436** | 0.5151 | **0.5664** | 0.4880 | **0.750** | **0.688** | **0.500** | **0.250** |
+
+### What we learned
+
+- **Adopted `--fusion minmax --alpha 0.5` as default** (keeping `--fusion rrf` available).
+- On `dev` (sweep `alpha` from `0.1` to `0.9`), `alpha=0.5` peaked cleanly: **5 wins, 4 losses** vs. RRF (`+0.5` R@5, `+1.1` Hit@5, `+0.9` MRR, `+1.3` packed MRR). The 2 `error_code` losses (`dev-49`, `dev-50`) are BM25 rank-2 hits absent from vector top 50, where noisy rank-1 vector hits pushed them down under min-max normalization.
+- On `held_out`, `minmax (alpha=0.5)` had **1 win (`hold-11`, `procedure`: `0.0 -> 1.0`), 0 losses**, tying RRF on every other category including `error_code` (`0.750`), with `0` spans lost or gained after packing.

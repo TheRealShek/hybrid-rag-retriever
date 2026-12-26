@@ -2,7 +2,7 @@
 
 `hrr` is a Rust library and CLI for learning how production retrieval systems find and rank passages from technical docs. It compares BM25 keyword search, BGE exact vector search, and weighted hybrid retrieval with byte-accurate citations. Answer generation is out of scope.
 
-**Status:** Phases 1–4 are complete (ingestion, chunking, Tantivy BM25, BGE embeddings with CPU/CUDA support, weighted RRF hybrid search, token packing, and evaluation on 150 `human_verified` questions). Phases 5–6 (immutable generations, `hrr sync`, and `axum` serving) are planned.
+**Status:** Phases 1–4 are complete (ingestion, chunking, Tantivy BM25, BGE embeddings with CPU/CUDA support, min-max convex and weighted RRF hybrid search, token packing, and evaluation on 150 `human_verified` questions). Phases 5–6 (immutable generations, `hrr sync`, and `axum` serving) are planned.
 
 ## Quickstart
 
@@ -40,8 +40,11 @@ cargo run --locked --features embeddings -- build-vectors
 # Vector search
 cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode vector --limit 5 --explain
 
-# Weighted hybrid search with token budget packing
-cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --bm25-weight 0.5 --vector-weight 2 --budget 1024 --explain
+# Hybrid search with min-max convex fusion (default, alpha=0.5) and token budget packing
+cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --budget 1024 --explain
+
+# Optional weighted RRF fusion
+cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --fusion rrf --bm25-weight 0.5 --vector-weight 2 --budget 1024 --explain
 
 # Evaluate all three modes (BM25, vector, raw + packed hybrid)
 cargo run --locked --features embeddings -- eval --config experiments/baseline.toml

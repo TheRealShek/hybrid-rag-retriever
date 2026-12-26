@@ -10,7 +10,7 @@ Everything flows through three pipelines backed by three local stores under `--d
 
 1. **Ingestion pipeline** parses Markdown and plain text, chunks passages with the pinned BGE tokenizer, and writes original bytes + chunk metadata to `corpus.sqlite3`.
 2. **Index build pipelines** derive the Tantivy keyword index (`keyword-index/`, built automatically on ingest/search/eval when stale) and the vector snapshot (`vectors/`, built explicitly via `hrr build-vectors` with `--features embeddings`).
-3. **Query and eval pipelines** apply mandatory tenant and optional source filters before scoring, fuse candidate lists with weighted RRF, deduplicate exact text, and pack whole passages into a token budget.
+3. **Query and eval pipelines** apply mandatory tenant and optional source filters before scoring, fuse candidate lists with min-max convex combination (or optional weighted RRF), deduplicate exact text, and pack whole passages into a token budget.
 
 ```mermaid
 flowchart TD
@@ -86,7 +86,7 @@ flowchart LR
 | Binary & CLI | Argument parsing, exit codes, plain-text / JSON formatting | [src/main.rs](../src/main.rs), [src/cli.rs](../src/cli.rs), [src/cli/args.rs](../src/cli/args.rs), [src/cli/output.rs](../src/cli/output.rs), [src/cli/vector.rs](../src/cli/vector.rs), [src/cli/hybrid.rs](../src/cli/hybrid.rs) |
 | Ingestion | Source scanning, file integrity checks, structure parsing, scaffolding detection, token-bounded chunking | [src/ingest.rs](../src/ingest.rs), [src/ingest/discovery.rs](../src/ingest/discovery.rs), [src/ingest/files.rs](../src/ingest/files.rs), [src/ingest/parsing.rs](../src/ingest/parsing.rs), [src/ingest/parsing/scaffolding.rs](../src/ingest/parsing/scaffolding.rs), [src/ingest/chunking.rs](../src/ingest/chunking.rs) |
 | Corpus store | SQLite schema, `corpus_settings` binding, BLAKE3 fingerprinting, occurrence text lookup | [src/corpus.rs](../src/corpus.rs), [src/corpus/read.rs](../src/corpus/read.rs) |
-| Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, weighted RRF, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
+| Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, min-max convex fusion + weighted RRF, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
 | Evaluation | Question loading/validation, Recall@5, Hit@5, MRR, nDCG@5, raw vs. packed hybrid comparison | [src/eval.rs](../src/eval.rs), [src/eval/vector.rs](../src/eval/vector.rs), [src/eval/hybrid.rs](../src/eval/hybrid.rs) |
 
 ## 3. Data and freshness model
@@ -197,15 +197,15 @@ flowchart LR
     Top --> Res["Verify fingerprint & load original bytes"]
 ```
 
-### 4.5 Weighted hybrid ranking and packing (Phase 4)
+### 4.5 Hybrid ranking and packing (Phase 4)
 
-Hybrid search runs BM25 and exact vector search independently under the same scope, merges candidates by chunk occurrence ID using weighted RRF (`weight / (k + rank)`, default `k = 60`, weights `1.0`), verifies both indexes against one corpus read, deduplicates identical passage text while retaining all citations, and packs whole passages into `--budget` (default `1024`, skipping any passage that does not fit).
+Hybrid search runs BM25 and exact vector search independently under the same scope, merges candidates by chunk occurrence ID using min-max convex fusion by default (`alpha * norm(bm25) + (1 - alpha) * norm(vector)`, default `alpha = 0.5`; `--fusion rrf` uses `weight / (k + rank)`, default `k = 60`, weights `1.0`), verifies both indexes against one corpus read, deduplicates identical passage text while retaining all citations, and packs whole passages into `--budget` (default `1024`, skipping any passage that does not fit).
 
 ```mermaid
 flowchart TD
     Q["Query (one tenant, optional sources)"] --> KW["BM25 (top 50)"]
     Q --> Vec["Embed query + exact vector search (top 50)"]
-    KW --> Fuse["Weighted RRF by occurrence ID"]
+    KW --> Fuse["Min-max convex (or RRF) by occurrence ID"]
     Vec --> Fuse
     Fuse --> Verify["Verify both fingerprints & load passage bytes"]
     Verify --> Group["Deduplicate exact text, retain all citations"]
@@ -222,7 +222,7 @@ flowchart LR
     Inputs --> Vec["Vector (CPU/CUDA query embed + CPU score)"]
     BM25 --> Metrics["Metrics: Recall@5, Hit@5, MRR, nDCG@5"]
     Vec --> Metrics
-    BM25 --> Fuse["Hybrid RRF (raw)"]
+    BM25 --> Fuse["Hybrid fusion (raw)"]
     Vec --> Fuse
     Fuse --> Metrics
     Fuse --> Pack["Dedup & token pack"]
