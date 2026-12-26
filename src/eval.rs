@@ -497,13 +497,37 @@ fn validate_question(
 fn validate_evidence_against_sqlite(
     connection: &Connection,
     questions: &[EvalQuestion],
-) -> Result<(), EvalError> {
+) -> Result<EvidenceDocs, EvalError> {
+    let mut documents = EvidenceDocs::new();
     let mut statement = connection.prepare_cached(
         "SELECT revision, original FROM documents
          WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3",
     )?;
     for question in questions {
         for span in &question.evidence {
+            let key = (
+                question
+                    .tenant
+                    .clone(),
+                span.source
+                    .clone(),
+                span.path
+                    .clone(),
+                span.revision
+                    .clone(),
+            );
+            if let Some(text) = documents.get(&key) {
+                if span.end_byte > text.len()
+                    || !text.is_char_boundary(span.start_byte)
+                    || !text.is_char_boundary(span.end_byte)
+                {
+                    return Err(EvalError::InvalidInput(format!(
+                        "question {:?}: range {}..{} out of bounds or not UTF-8 aligned for {}/{}",
+                        question.id, span.start_byte, span.end_byte, span.source, span.path
+                    )));
+                }
+                continue;
+            }
             let row: Option<(Vec<u8>, Vec<u8>)> = statement
                 .query_row(
                     rusqlite::params![&question.tenant, &span.source, &span.path],
@@ -531,7 +555,7 @@ fn validate_evidence_against_sqlite(
                     question.id, question.tenant, span.source, span.path
                 )));
             }
-            let text = std::str::from_utf8(&original).map_err(|error| {
+            let text = String::from_utf8(original).map_err(|error| {
                 EvalError::InvalidInput(format!(
                     "question {:?}: document {}/{}/{} is not valid UTF-8: {error}",
                     question.id, question.tenant, span.source, span.path
@@ -546,10 +570,11 @@ fn validate_evidence_against_sqlite(
                     question.id, span.start_byte, span.end_byte, span.source, span.path
                 )));
             }
+            documents.insert(key, text);
         }
     }
 
-    Ok(())
+    Ok(documents)
 }
 
 fn is_source_allowed(question: &EvalQuestion, source: &str) -> bool {
@@ -583,12 +608,32 @@ pub fn score_question(
     score_with_citations(question, candidates, &[], corpus_chunk_grades, result_limit)
 }
 
+pub(crate) type EvidenceDocs = HashMap<(String, String, String, String), String>;
+
 fn score_with_citations(
     question: &EvalQuestion,
     candidates: &[RankedSpan],
     alternate_citations: &[Vec<RankedSpan>],
     corpus_chunk_grades: &[u8],
     result_limit: usize,
+) -> QuestionMetrics {
+    score_with_citations_and_docs(
+        question,
+        candidates,
+        alternate_citations,
+        corpus_chunk_grades,
+        result_limit,
+        None,
+    )
+}
+
+fn score_with_citations_and_docs(
+    question: &EvalQuestion,
+    candidates: &[RankedSpan],
+    alternate_citations: &[Vec<RankedSpan>],
+    corpus_chunk_grades: &[u8],
+    result_limit: usize,
+    evidence_docs: Option<&EvidenceDocs>,
 ) -> QuestionMetrics {
     let top_k = &candidates[..candidates
         .len()
@@ -633,7 +678,7 @@ fn score_with_citations(
         .collect();
 
     // Citations of the same passage contribute coverage at the same rank.
-    let top_k_ranges = covered_ranges(top_k, alternate_citations);
+    let top_k_ranges = covered_ranges(top_k, alternate_citations, &question.tenant, evidence_docs);
     let covered_spans = eligible
         .iter()
         .filter(|span| is_span_covered(span, &top_k_ranges))
@@ -646,7 +691,13 @@ fn score_with_citations(
     let hit_at_k = if covered_spans > 0 { 1.0 } else { 0.0 };
 
     // Compute evidence-completion MRR across the full candidate list.
-    let mrr = compute_completion_mrr(&eligible, candidates, alternate_citations);
+    let mrr = compute_completion_mrr(
+        &eligible,
+        candidates,
+        alternate_citations,
+        &question.tenant,
+        evidence_docs,
+    );
 
     // Compute nDCG@k using each individual chunk's highest fully contained in-scope span grade.
     let ideal_dcg = compute_ideal_dcg(corpus_chunk_grades, result_limit);
@@ -704,9 +755,45 @@ fn citations_at_rank<'a>(
     )
 }
 
+fn lookup_doc<'a>(
+    evidence_docs: Option<&'a EvidenceDocs>,
+    tenant: &str,
+    key: &(&str, &str, &str),
+) -> Option<&'a str> {
+    let docs = evidence_docs?;
+    docs.get(&(
+        tenant.to_owned(),
+        key.0
+            .to_owned(),
+        key.1
+            .to_owned(),
+        key.2
+            .to_owned(),
+    ))
+    .map(String::as_str)
+}
+
+fn is_whitespace_gap(doc: Option<&str>, prev_end: usize, next_start: usize) -> bool {
+    let Some(text) = doc else {
+        return false;
+    };
+    if prev_end >= next_start
+        || next_start > text.len()
+        || !text.is_char_boundary(prev_end)
+        || !text.is_char_boundary(next_start)
+    {
+        return false;
+    }
+    text[prev_end..next_start]
+        .chars()
+        .all(char::is_whitespace)
+}
+
 fn covered_ranges<'a>(
     hits: &'a [RankedSpan],
     alternate_citations: &'a [Vec<RankedSpan>],
+    tenant: &str,
+    evidence_docs: Option<&EvidenceDocs>,
 ) -> RangeMap<'a> {
     let mut ranges: RangeMap<'_> = HashMap::new();
     for (index, hit) in hits
@@ -720,8 +807,9 @@ fn covered_ranges<'a>(
                 .push((citation.start_byte, citation.end_byte));
         }
     }
-    for intervals in ranges.values_mut() {
-        merge_intervals(intervals);
+    for (key, intervals) in &mut ranges {
+        let doc = lookup_doc(evidence_docs, tenant, key);
+        merge_intervals(intervals, doc);
     }
     ranges
 }
@@ -730,6 +818,8 @@ fn compute_completion_mrr(
     eligible: &[&EvidenceSpan],
     candidates: &[RankedSpan],
     alternate_citations: &[Vec<RankedSpan>],
+    tenant: &str,
+    evidence_docs: Option<&EvidenceDocs>,
 ) -> f64 {
     let mut accumulated: RangeMap<'_> = HashMap::new();
     for (index, hit) in candidates
@@ -737,11 +827,23 @@ fn compute_completion_mrr(
         .enumerate()
     {
         for citation in citations_at_rank(hit, alternate_citations, index) {
+            let key = (
+                citation
+                    .source
+                    .as_str(),
+                citation
+                    .path
+                    .as_str(),
+                citation
+                    .revision
+                    .as_str(),
+            );
+            let doc = lookup_doc(evidence_docs, tenant, &key);
             let entry = accumulated
-                .entry((&citation.source, &citation.path, &citation.revision))
+                .entry(key)
                 .or_default();
             entry.push((citation.start_byte, citation.end_byte));
-            merge_intervals(entry);
+            merge_intervals(entry, doc);
         }
 
         if eligible
@@ -755,17 +857,19 @@ fn compute_completion_mrr(
     0.0
 }
 
-fn merge_intervals(ranges: &mut Vec<(usize, usize)>) {
+/// Merge overlapping, contiguous, or whitespace-only-separated byte ranges.
+/// Keeps non-whitespace gaps separate so missing prose never counts as covered.
+fn merge_intervals(ranges: &mut Vec<(usize, usize)>, doc: Option<&str>) {
     if ranges.len() <= 1 {
         return;
     }
     ranges.sort_unstable();
     let mut write = 0;
     for read in 1..ranges.len() {
-        if ranges[read].0 <= ranges[write].1 {
-            ranges[write].1 = ranges[write]
-                .1
-                .max(ranges[read].1);
+        let prev_end = ranges[write].1;
+        let next_start = ranges[read].0;
+        if next_start <= prev_end || is_whitespace_gap(doc, prev_end, next_start) {
+            ranges[write].1 = prev_end.max(ranges[read].1);
         } else {
             write += 1;
             ranges[write] = ranges[read];
@@ -960,6 +1064,7 @@ pub fn run_eval(config: &EvalConfig) -> Result<EvalReport, EvalError> {
 struct EvalDataset {
     questions: Vec<EvalQuestion>,
     corpus_grades_by_question: Vec<Vec<u8>>,
+    evidence_docs: EvidenceDocs,
     corpus_digest: String,
     questions_blake3: String,
     #[cfg(feature = "embeddings")]
@@ -987,7 +1092,7 @@ impl EvalDataset {
         // Pin one brief read snapshot so validation, fingerprint, and ideal DCG agree, then
         // release it before opening Tantivy or scoring so concurrent ingests are not blocked.
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        validate_evidence_against_sqlite(&transaction, &questions)?;
+        let evidence_docs = validate_evidence_against_sqlite(&transaction, &questions)?;
         let corpus_digest = corpus_fingerprint(&transaction)?;
         #[cfg(feature = "embeddings")]
         let vector_digest = include_vectors
@@ -1005,6 +1110,7 @@ impl EvalDataset {
         Ok(Self {
             questions,
             corpus_grades_by_question,
+            evidence_docs,
             corpus_digest,
             questions_blake3,
             #[cfg(feature = "embeddings")]
@@ -1166,7 +1272,14 @@ fn evaluate_questions<E>(
         .zip(&dataset.corpus_grades_by_question)
         .map(|(question, corpus_grades)| {
             let (candidates, latency_ms) = retrieve(question)?;
-            let mut metrics = score_question(question, &candidates, corpus_grades, result_limit);
+            let mut metrics = score_with_citations_and_docs(
+                question,
+                &candidates,
+                &[],
+                corpus_grades,
+                result_limit,
+                Some(&dataset.evidence_docs),
+            );
             metrics.latency_ms = latency_ms;
             Ok(metrics)
         })

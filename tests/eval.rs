@@ -602,3 +602,140 @@ fn bm25_eval_counts_repeated_exact_text_across_sources_as_duplicate_slots() {
 
     fs::remove_dir_all(fixture).unwrap();
 }
+
+#[test]
+fn whitespace_only_gap_bridges_coverage_while_ndcg_stays_strict() {
+    use hrr::{
+        Chunker, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, KeywordIndex,
+        ingest_with_chunker,
+    };
+    use std::path::Path;
+
+    let fixture = temp_fixture("eval-ws-gap");
+    let docs = fixture.join("docs");
+    let data = fixture.join("data");
+    fs::create_dir_all(&docs).unwrap();
+
+    let p1 = "alpha bravo charlie delta echo foxtrot golf hotel india juliet.";
+    let p2 = "kilo lima mike november oscar papa quebec romeo sierra tango.";
+    let p3 = "uniform victor whiskey xray yankee zulu november oscar papa.";
+    let body = format!("# GapTest\n\n{p1}\n\n{p2}\n\n{p3}\n");
+    fs::write(docs.join("gap.md"), &body).unwrap();
+
+    // Force each paragraph into its own chunk so `\n\n` sits between adjacent chunk ranges.
+    let chunker = Chunker::from_pinned_file(
+        Path::new(DEFAULT_TOKENIZER_PATH),
+        DEFAULT_TOKENIZER_BLAKE3,
+        24,
+    )
+    .unwrap()
+    .with_keyword_context(false);
+    ingest_with_chunker(&docs, "ws", "book", &data, &chunker).unwrap();
+    KeywordIndex::build_from_sqlite(&data).unwrap();
+
+    let rev = blake3::hash(body.as_bytes())
+        .to_hex()
+        .to_string();
+    let p1_start = body
+        .find(p1)
+        .unwrap();
+    let p2_end = body
+        .find(p2)
+        .unwrap()
+        + p2.len();
+    let p3_end = body
+        .find(p3)
+        .unwrap()
+        + p3.len();
+
+    let questions_path = fixture.join("questions.jsonl");
+    fs::write(
+        &questions_path,
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({
+                "id": "ws-bridge",
+                "split": "dev",
+                "category": "concept",
+                "origin": "manual",
+                "tenant": "ws",
+                "question": "alpha kilo",
+                "answerable": true,
+                "evidence": [{
+                    "source": "book",
+                    "path": "gap.md",
+                    "revision": rev,
+                    "start_byte": p1_start,
+                    "end_byte": p2_end,
+                    "grade": 3
+                }]
+            }),
+            serde_json::json!({
+                "id": "non-ws-gap",
+                "split": "dev",
+                "category": "concept",
+                "origin": "manual",
+                "tenant": "ws",
+                "question": "alpha uniform",
+                "answerable": true,
+                "evidence": [{
+                    "source": "book",
+                    "path": "gap.md",
+                    "revision": rev,
+                    "start_byte": p1_start,
+                    "end_byte": p3_end,
+                    "grade": 3
+                }]
+            }),
+        ),
+    )
+    .unwrap();
+    let config_path = fixture.join("eval.toml");
+    fs::write(
+        &config_path,
+        format!(
+            "questions_path = {:?}\ndata_dir = {:?}\nmodes = ['bm25']\nsplit = 'dev'\nresult_limit = 2\n",
+            questions_path, data
+        ),
+    )
+    .unwrap();
+
+    let report = run_eval(&EvalConfig::from_file(&config_path).unwrap()).unwrap();
+    let mode = &report.modes[0];
+    let bridged = mode
+        .per_question
+        .iter()
+        .find(|item| item.id == "ws-bridge")
+        .unwrap();
+    let missing_middle = mode
+        .per_question
+        .iter()
+        .find(|item| item.id == "non-ws-gap")
+        .unwrap();
+
+    // Adjacent chunks separated only by `\n\n` complete the span for R@k/H@k/MRR,
+    // keep emitted chunk ranges exact, and leave nDCG@k strictly single-chunk (excluded).
+    assert_eq!(bridged.covered_spans, 1);
+    assert_eq!(bridged.recall_at_k, Some(1.0));
+    assert_eq!(bridged.hit_at_k, Some(1.0));
+    assert_eq!(bridged.mrr, Some(0.5));
+    assert_eq!(bridged.ndcg_at_k, None);
+    assert_eq!(
+        bridged
+            .candidates
+            .len(),
+        2
+    );
+    assert!(
+        bridged.candidates[0].end_byte < bridged.candidates[1].start_byte
+            || bridged.candidates[1].end_byte < bridged.candidates[0].start_byte
+    );
+
+    // Skipping the non-whitespace middle paragraph must not bridge.
+    assert_eq!(missing_middle.covered_spans, 0);
+    assert_eq!(missing_middle.recall_at_k, Some(0.0));
+    assert_eq!(missing_middle.hit_at_k, Some(0.0));
+    assert_eq!(missing_middle.ndcg_at_k, None);
+
+    fs::remove_dir_all(fixture).unwrap();
+}

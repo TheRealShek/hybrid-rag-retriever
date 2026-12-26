@@ -190,7 +190,7 @@ Start with 50 manually verified questions covering identifiers, error codes, con
 
 Mark evidence spans in a specific document revision so the labels survive changes to chunk boundaries. Grade passages from 0 (irrelevant) through 1 (background), 2 (supporting evidence) and 3 (direct answer). Grades 2 and 3 count for Recall@5 and Hit@5. Use all four grades for nDCG@5.
 
-For each question, mark the smallest complete passages that support the answer. For Recall@5 and Hit@5, combine the source ranges of the first five results within each document revision. Count each eligible span once when those ranges cover it in full, with no gaps. Repeated results still take up ranking slots. For MRR, use the first rank at which the accumulated results complete an eligible span.
+For each question, mark the smallest complete passages that support the answer. For Recall@5 and Hit@5, combine the source ranges of the first five results within each document revision. Count each eligible span once when those ranges cover it in full, bridging internal gaps only when the original UTF-8 text in the gap is entirely whitespace (keeping emitted citation ranges exact and leaving `nDCG@5` strictly single-chunk). Repeated results still take up ranking slots. For MRR, use the first rank at which the accumulated results complete an eligible span.
 
 Suppose a question has two eligible spans. Ranks 1 and 3 together cover the first span, rank 4 repeats it and the second span is missing. That gives a hit, recall of 1/2 and reciprocal rank of 1/3.
 

@@ -6,9 +6,10 @@ use serde::Serialize;
 
 use super::vector::{VectorEvalMetadata, evaluate_preembedded_vector_questions, open_eval_vector};
 use super::{
-    EvalConfig, EvalDataset, EvalError, EvalQuestion, ModeReport, RankedSpan, VectorEvalError,
-    VectorEvalReport, aggregate_mode_report, count_duplicate_texts, covered_ranges, evaluate_modes,
-    is_source_allowed, is_span_covered, open_bm25_snapshot, score_question, score_with_citations,
+    EvalConfig, EvalDataset, EvalError, EvalQuestion, EvidenceDocs, ModeReport, RankedSpan,
+    VectorEvalError, VectorEvalReport, aggregate_mode_report, count_duplicate_texts,
+    covered_ranges, evaluate_modes, is_source_allowed, is_span_covered, open_bm25_snapshot,
+    score_with_citations_and_docs,
 };
 use crate::search::{
     BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, HybridError, HybridRanking, HybridSearch,
@@ -256,7 +257,14 @@ fn evaluate_packing(
                 )
             })
             .collect();
-        let mut before = score_question(question, &candidates, grades, config.result_limit);
+        let mut before = score_with_citations_and_docs(
+            question,
+            &candidates,
+            &[],
+            grades,
+            config.result_limit,
+            Some(&dataset.evidence_docs),
+        );
         before.latency_ms = milliseconds(ranking.retrieval_time);
         before.duplicate_slots = count_duplicate_texts(
             ranking
@@ -278,8 +286,14 @@ fn evaluate_packing(
         let packed_time = ranking.retrieval_time + ranking.resolve_time + started.elapsed();
 
         let (primaries, aliases) = packed_spans(&packed, &ranking.search);
-        let mut after =
-            score_with_citations(question, &primaries, &aliases, grades, config.result_limit);
+        let mut after = score_with_citations_and_docs(
+            question,
+            &primaries,
+            &aliases,
+            grades,
+            config.result_limit,
+            Some(&dataset.evidence_docs),
+        );
         after.latency_ms = milliseconds(packed_time);
         let (lost_spans, gained_spans) = evidence_changes(
             question,
@@ -288,6 +302,7 @@ fn evaluate_packing(
                 .min(config.result_limit)],
             &primaries,
             &aliases,
+            Some(&dataset.evidence_docs),
         );
         per_question.push(QuestionPacking {
             id: question
@@ -391,12 +406,13 @@ fn evidence_changes(
     before: &[RankedSpan],
     after: &[RankedSpan],
     aliases: &[Vec<RankedSpan>],
+    evidence_docs: Option<&EvidenceDocs>,
 ) -> (usize, usize) {
     if !question.answerable {
         return (0, 0);
     }
-    let before = covered_ranges(before, &[]);
-    let after = covered_ranges(after, aliases);
+    let before = covered_ranges(before, &[], &question.tenant, evidence_docs);
+    let after = covered_ranges(after, aliases, &question.tenant, evidence_docs);
     let mut lost = 0;
     let mut gained = 0;
     for span in &question.evidence {
@@ -452,13 +468,13 @@ mod tests {
         let before = [hit("lost")];
         let after = [hit("primary")];
         let aliases = [vec![hit("alternate")]];
-        let metrics = score_with_citations(&question, &after, &aliases, &[3, 3], 1);
+        let metrics = score_with_citations_and_docs(&question, &after, &aliases, &[3, 3], 1, None);
         assert_eq!(metrics.returned_count, 1);
         assert_eq!(metrics.mrr, Some(1.0));
         assert_eq!(metrics.ndcg_at_k, Some(1.0));
         assert_eq!(metrics.covered_spans, 1);
         assert_eq!(
-            evidence_changes(&question, &before, &after, &aliases),
+            evidence_changes(&question, &before, &after, &aliases, None),
             (1, 1)
         );
     }
