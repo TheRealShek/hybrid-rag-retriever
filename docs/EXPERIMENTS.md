@@ -307,7 +307,7 @@ On identical ranges, the labels raised vector MRR by 0.0225 and candidate Recall
 
 ### Separate BM25 label field
 
-The current BM25 default weights the label field at `0.40` relative to heading and passage at `1.0`. These BM25-only runs used the same 8,266 passages and fitted labels across configurations, with 50 candidates and five results. Combined text is the former single-field baseline. We compared `0.25` and `0.50` on dev and held-out before selecting and measuring `0.40` as a compromise. Its held-out score is a follow-up measurement on the same split.
+The current BM25 default weights the label field at `0.25` relative to heading and passage at `1.0`. These BM25-only runs used the same 8,266 passages and fitted labels across configurations, with 50 candidates and five results. Combined text is the former single-field baseline. The original comparison tested `0.25` and `0.50` on both splits. The `0.40` run was a follow-up on the same splits.
 
 | BM25 input | Label weight | Dev Recall@5 / Hit@5 / MRR / nDCG@5 | Held-out Recall@5 / Hit@5 / MRR / nDCG@5 |
 |---|---:|---:|---:|
@@ -317,4 +317,4 @@ The current BM25 default weights the label field at `0.40` relative to heading a
 | Separate label | 0.40 | 0.6237 / 0.6774 / 0.4840 / 0.5081 | 0.6410 / 0.6667 / 0.5289 / 0.5736 |
 | Separate label | 0.50 | 0.6183 / 0.6667 / 0.4879 / 0.5087 | 0.6795 / 0.7179 / 0.5295 / 0.5897 |
 
-At `0.40`, error-code Hit@5 was unchanged on dev (8/9) and held-out (3/4). The default attained the highest dev Recall@5 and Hit@5 among these runs. On held-out, it ranked evidence earlier on average than combined text but had one fewer question with a top-five hit. The `0.25` and `0.50` runs used a prototype that reproduced the heading-only candidate order and scores exactly. The `0.40` run used the production CLI and rebuilt both copied indexes from their existing SQLite data.
+At `0.40`, error-code Hit@5 was unchanged on dev (8/9) and held-out (3/4). That weight attained the highest dev Recall@5 and Hit@5 among these runs. On held-out, it ranked evidence earlier on average than combined text but had one fewer question with a top-five hit. The `0.25` weight had the highest held-out MRR and nDCG@5 among the tested weights, with the same top-five hit count as combined text. The CLI reproduced the prototype’s aggregate results at `0.25` on both splits.

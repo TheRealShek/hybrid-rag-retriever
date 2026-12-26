@@ -26,7 +26,7 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Context** is the document title and enclosing headings that help explain a passage in isolation.
 
-**Search label** is a short generated phrase about a chunk’s topic and developer task. Contextual ingestion reads frozen labels. Vector encoding prepends the fitted label to the heading context and passage. BM25 indexes the fitted label in a separate field weighted at `0.40`.
+**Search label** is a short generated phrase about a chunk’s topic and developer task. Contextual ingestion reads frozen labels. Vector encoding prepends the fitted label to the heading context and passage. BM25 indexes the fitted label in a separate field weighted at `0.25`.
 
 **Index text** is the text a retrieval method uses to find a chunk. It can include context alongside the original passage.
 

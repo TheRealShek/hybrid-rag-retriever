@@ -150,7 +150,7 @@ flowchart LR
 
 ### 4.3 Keyword search (Phase 2)
 
-Ingest and the CLI search and evaluation paths rebuild the Tantivy index under the publication lock when the format or corpus fingerprint is stale. The builder reads the fitted label and heading context from the stored prefix. It distinguishes contextual ingestion using the document configuration and input hash, which also preserves headings containing line breaks. The query applies mandatory tenant and optional source restrictions as zero-score filters. A single Tantivy query sums the passage field score, including heading context when enabled, and `0.40` times the separate label field score.
+Ingest and the CLI search and evaluation paths rebuild the Tantivy index under the publication lock when the format or corpus fingerprint is stale. The builder reads the fitted label and heading context from the stored prefix. It distinguishes contextual ingestion using the document configuration and input hash, which also preserves headings containing line breaks. The query applies mandatory tenant and optional source restrictions as zero-score filters. A single Tantivy query sums the passage field score, including heading context when enabled, and `0.25` times the separate label field score.
 
 ```mermaid
 flowchart LR
@@ -160,7 +160,7 @@ flowchart LR
     Check -->|Yes| Open["Open pinned ReloadPolicy::Manual reader"]
     Rebuild --> Open
     Open --> Filter["Apply mandatory tenant + optional source filter"]
-    Filter --> Rank["Score BM25 (passage + 0.40 × label)"]
+    Filter --> Rank["Score BM25 (passage + 0.25 × label)"]
 ```
 
 ### 4.4 Embeddings and vector search (Phase 3)

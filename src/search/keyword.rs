@@ -38,7 +38,7 @@ pub const SIMPLE_LOWER_TOKENIZER: &str = "simple_lower";
 const WRITER_HEAP_BYTES: usize = 50_000_000;
 const FINGERPRINT_FILE: &str = "corpus.blake3";
 const INDEX_FORMAT_PREFIX: &str = "2:";
-const SEARCH_LABEL_WEIGHT: Score = 0.40;
+const SEARCH_LABEL_WEIGHT: Score = 0.25;
 const LOCK_FILE: &str = "keyword-index.lock";
 
 /// One chunk record to insert into a [`KeywordIndex`].

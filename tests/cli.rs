@@ -89,7 +89,7 @@ fn cached_context_updates_index_inputs_without_changing_source_bytes() {
     let body_score = body_hit["results"][0]["score"]
         .as_f64()
         .unwrap();
-    assert!((label_score / body_score - 0.40).abs() < 1e-6);
+    assert!((label_score / body_score - 0.25).abs() < 1e-6);
 
     let combined_hit = search("Original firstlabel");
     let combined_score = combined_hit["results"][0]["score"]
