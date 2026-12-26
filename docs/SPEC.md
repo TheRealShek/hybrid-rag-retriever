@@ -57,7 +57,7 @@ Use [pulldown-cmark’s offset iterator](https://docs.rs/pulldown-cmark/latest/p
 
 Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.from_file.html) with the model’s pinned `tokenizer.json`. Disable automatic truncation. Count each assembled input again after splitting. Use tokenizer offsets on valid UTF-8 boundaries for hard splits. Reserve at most 25% of the chunk limit for context, trimming even the nearest heading if necessary. Avoid repeating the title.
 
-**Current default:** structure-aware chunking with `512` max tokens (including title, heading path, and special tokens), `0` overlap, and heading context indexed for vectors only (BM25 is body-only; pass `--keyword-context` to include headings in BM25 too). Legacy data directories created without `corpus_settings` continue to default to `keyword_context = true`. Historical ablation comparisons (including the earlier `256`-token + both-index baseline) live in [EXPERIMENTS.md](EXPERIMENTS.md).
+**Current default:** structure-aware chunking with `512` max tokens (including title, heading path, and special tokens), `0` overlap, and heading context indexed for both BM25 and vectors (pass `--no-keyword-context` for body-only BM25). Legacy data directories created without `corpus_settings` also default to `keyword_context = true`. Historical ablation comparisons (including the earlier `256`-token + both-index baseline and Phase 4's vector-only heading-context ablation) live in [EXPERIMENTS.md](EXPERIMENTS.md).
 
 When space is tight, preserve the nearest heading first and shorten the rest of the indexed path. Keep the full path for citations.
 

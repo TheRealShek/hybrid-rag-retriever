@@ -11,8 +11,8 @@ use super::parsing::{BlockKind, DocumentBlock, ParsedDocument};
 /// Default maximum token count per chunk, including context and special tokens.
 /// Default chunk token limit including context and special tokens (validated in Phase 4).
 pub const DEFAULT_MAX_TOKENS: usize = 512;
-/// Default BM25 heading-context policy: disabled (keep heading context for vectors only).
-pub const DEFAULT_KEYWORD_CONTEXT: bool = false;
+/// Default BM25 heading-context policy: enabled (include headings in BM25 and vectors).
+pub const DEFAULT_KEYWORD_CONTEXT: bool = true;
 
 /// Default local path for the pinned BGE-small-en-v1.5 tokenizer file.
 pub const DEFAULT_TOKENIZER_PATH: &str = "models/bge-small-en-v1.5/tokenizer.json";

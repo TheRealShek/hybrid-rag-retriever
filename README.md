@@ -24,7 +24,7 @@ cargo run --locked -- ingest ./corpora/tokio-rs-website --tenant workspace-b --s
 cargo run --locked -- eval --config experiments/baseline.toml
 ```
 
-Useful flags: `--data-dir` (default `.hrr/`), `--tokenizer` on `ingest`, `--keyword-context` (BM25 defaults to body-only with `512`-token chunks; vector indexing keeps heading context), and `--json` for machine-readable output.
+Useful flags: `--data-dir` (default `.hrr/`), `--tokenizer` on `ingest`, `--no-keyword-context` (by default both BM25 and vector indexing include heading context with `512`-token chunks; pass `--no-keyword-context` for body-only BM25), and `--json` for machine-readable output.
 
 ## Vector and hybrid search
 

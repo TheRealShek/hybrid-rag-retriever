@@ -130,7 +130,7 @@ flowchart TD
 
 The parser keeps introductory prose and its following code example as separate byte ranges so the chunker can keep them together when they fit. [scaffolding.rs](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding (complete comments, empty `id` anchors, bare `<dl>`, `</dl>`, `</Listing>` wrappers) so chunks containing only scaffolding are suppressed without altering original document bytes.
 
-Default settings after Phase 4 evaluation: `512` max tokens (including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **vectors only** (`--keyword-context` opts BM25 back in).
+Default settings: `512` max tokens (including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
 
 ```mermaid
 flowchart LR
@@ -141,7 +141,7 @@ flowchart LR
     Keep --> Chunk["Chunker: recount tokens & BLAKE3 hash inputs"]
     Split --> Chunk
     Chunk --> Cite["Citation: revision, full heading path, [start, end)"]
-    Chunk --> Input["Index input: context prefix (vector; optional BM25) + passage"]
+    Chunk --> Input["Index input: context prefix (vector; BM25 unless --no-keyword-context) + passage"]
 ```
 
 ### 4.3 Keyword search (Phase 2)

@@ -371,7 +371,7 @@ fn repeated_ingest_is_idempotent_shrinking_drops_old_and_config_change_rechunks(
     assert_eq!(second.chunks_written, 0);
 
     // Same file bytes, different chunking configuration -> rechunk and refresh config_hash.
-    let small_chunker = default_chunker(64).with_keyword_context(false);
+    let small_chunker = default_chunker(64);
     let rechunked = ingest_with_chunker(&root, "rust", "book", &data_dir, &small_chunker).unwrap();
     assert_eq!(rechunked.added, 0);
     assert_eq!(rechunked.updated, 1);
