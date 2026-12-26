@@ -26,6 +26,8 @@ cargo run --locked -- eval --config experiments/baseline.toml
 
 Useful flags: `--data-dir` (default `.hrr/`), `--tokenizer` on `ingest`, `--no-keyword-context` (by default both BM25 and vector indexing include heading context with `512`-token chunks; pass `--no-keyword-context` for body-only BM25), and `--json` for machine-readable output.
 
+For offline search labels shared by BM25 and vectors, see [contextual ingestion](docs/SPEC.md#contextual-ingestion).
+
 ## Vector and hybrid search
 
 Build with `--features embeddings`. Set:

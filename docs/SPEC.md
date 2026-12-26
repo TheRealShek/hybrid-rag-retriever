@@ -85,11 +85,25 @@ Use fixed-size chunks as a comparison. Later, consider semantic chunking with th
 
 Reuse embeddings only within a tenant when the complete embedding input, model revision and preprocessing settings match. Keep each occurrence linked to its own source location even when several occurrences share an embedding.
 
-### Context experiment
+### Contextual ingestion
 
 A passage saying “the value is dropped when the last owner goes away” may never mention `Rc<T>`. If the heading names `Rc<T>`, include that heading in the index text. Return the original passage with its source. Count the prefix against the embedding model’s input limit.
 
-[Anthropic’s Contextual Retrieval](https://www.anthropic.com/research/contextual-retrieval) uses an LLM to write context for each chunk. We’ll test how far we get with titles and headings alone. Compare plain text in both indexes, context in each index separately and context in both. Keep questions, source versions and chunk boundaries fixed for this comparison.
+Inspired by [Anthropic’s Contextual Retrieval](https://www.anthropic.com/research/contextual-retrieval), `hrr ingest --context-labels PATH` adds a short cached search label to each chunk. The mode uses the pinned BGE tokenizer, zero overlap and 464-token base chunks. Both indexes use the same text in the order label, title and headings, then original body. The complete input, including code framing and special tokens, fits within 512 tokens. Ingest shortens overlong labels at word boundaries and fails the import if a matching nonempty label cannot fit. Reranking, packing and citations use the original text.
+
+Generate labels from a heading-only data directory built at 464 tokens. Run the generator with local Ollama and `qwen3.5:4b` installed. The script resumes its own cache for the same model digest and prompt recipe. Keep the finished JSONL to repeat enriched ingestion offline.
+
+```bash
+cargo run --locked -- --data-dir .hrr/context-base ingest ./docs --tenant demo --source project-docs --max-tokens 464
+ollama pull qwen3.5:4b
+python3 scripts/generate-context-labels.py --db .hrr/context-base/corpus.sqlite3 --out .hrr/labels.jsonl
+cargo run --locked -- --data-dir .hrr/context-labeled ingest ./docs --tenant demo --source project-docs --context-labels .hrr/labels.jsonl
+cargo run --locked --features embeddings -- --data-dir .hrr/context-labeled build-vectors
+```
+
+Each JSONL row carries `source_id`, `relative_path`, `start_byte`, `end_byte`, `content_hash` (hex BLAKE3 of the body), `heading` (the full heading path joined with ` > `, or the base prefix for headingless text), and a single-line `label`. Identical prompt inputs can share a label across tenants. A change to a document’s labels invalidates its saved ingest configuration. Both index fingerprints reflect the final rendered text. For corpus-wide comparisons, use a separate data directory and pass the cache on each scope’s ingest.
+
+The [full-corpus benchmark](EXPERIMENTS.md#cached-llm-search-labels) compares matched boundaries and the 512-token heading-only default.
 
 ## Storage and publication
 
@@ -284,4 +298,4 @@ Optional experiments in this phase include tenant-specific BM25 statistics, GPU 
 
 ## Outside the initial scope
 
-Answer generation, LLM-generated context, GraphRAG, PDF parsing, source-code-specific retrieval, per-query routing, custom GPU kernels, distributed operation, authentication infrastructure, model fine-tuning and a dashboard are out of scope.
+Answer generation, GraphRAG, PDF parsing, source-code-specific retrieval, per-query routing, custom GPU kernels, distributed operation, authentication infrastructure, model fine-tuning and a dashboard are out of scope.

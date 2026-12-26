@@ -33,6 +33,9 @@ pub(crate) enum Command {
         /// Omit title/heading context from BM25 indexing (default: include headings in BM25 and vectors).
         #[arg(long, default_value_t = false)]
         no_keyword_context: bool,
+        /// Read frozen search labels (464-token base chunks, 512 tokens with labels).
+        #[arg(long, conflicts_with_all = ["tokenizer", "max_tokens", "overlap_tokens", "no_keyword_context"])]
+        context_labels: Option<PathBuf>,
     },
     /// Build a vector snapshot in a fresh directory.
     #[cfg(feature = "embeddings")]

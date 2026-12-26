@@ -292,3 +292,15 @@ After preparing assets as described in the [README](../README.md), run against t
 ```sh
 cargo run --release --locked --features embeddings -- eval --config experiments/baseline.toml --data-dir .hrr/runs/kwctx-true-512 --budget 2048 --device cuda --fusion minmax --rerank-depth 50 --json
 ```
+
+## Cached LLM search labels
+
+On full `dev` (105 questions, 93 answerable), compared heading-only 512-token chunks, heading-only 464-token chunks, and those same 464-token passages with Qwen3.5-4B labels in both indexes. Used min-max fusion (alpha 0.5), 50 candidates per retriever, Nemotron depth 20, five results, and a 2,048-token packing budget.
+
+| Input | BM25 R@5 / MRR | Vector R@5 / MRR | Hybrid R@5 / MRR | Packed R@5 / MRR |
+|---|---:|---:|---:|---:|
+| 512, heading only | 0.5914 / 0.5104 | 0.6290 / 0.4896 | 0.7634 / 0.6372 | 0.7634 / 0.6262 |
+| 464, heading only | 0.5860 / 0.4782 | 0.6183 / 0.4825 | 0.7527 / 0.6170 | 0.7527 / 0.6065 |
+| 464 base, label inside 512 | 0.6022 / 0.4608 | 0.6290 / 0.5050 | 0.7688 / 0.6300 | 0.7688 / 0.6199 |
+
+On identical ranges, the labels raised vector MRR by 0.0225 and candidate Recall@50 by 0.0484. BM25 recall rose and MRR fell. Against the heading-only 512-token baseline, the labeled configuration gained 0.0054 hybrid Recall@5 and lost 0.0072 hybrid MRR. A fresh rebuild from the frozen cache reproduced the labeled scores, with all 8,266 rendered chunks within 512 tokens and all source ranges intact. Generating the original 6,635 unique labels took about 68 minutes. The frozen rebuild reused every label. Held-out questions were excluded.

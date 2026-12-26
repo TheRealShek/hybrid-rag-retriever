@@ -12,7 +12,7 @@ use std::time::Instant;
 use anyhow::Context;
 use hrr::{
     Chunker, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, EvalConfig, EvalError, IngestError,
-    KeywordError, KeywordIndex, ingest_with_chunker, run_eval,
+    KeywordError, KeywordIndex, ingest_with_chunker, ingest_with_context_labels, run_eval,
 };
 
 pub(super) struct CliExit {
@@ -47,6 +47,7 @@ pub(super) struct IngestChunking {
     pub(super) max_tokens: u16,
     pub(super) overlap_tokens: u16,
     pub(super) keyword_context: bool,
+    pub(super) context_labels: Option<PathBuf>,
 }
 
 pub(super) fn run_ingest(
@@ -57,30 +58,31 @@ pub(super) fn run_ingest(
     chunking: IngestChunking,
     json: bool,
 ) -> Result<ExitCode, CliExit> {
-    // Verify the pinned tokenizer unless a custom file was supplied.
-    let max_tokens = usize::from(chunking.max_tokens);
-    let chunker = match chunking.tokenizer {
-        Some(path) => Chunker::from_file(&path, max_tokens),
-        None => Chunker::from_pinned_file(
-            Path::new(DEFAULT_TOKENIZER_PATH),
-            DEFAULT_TOKENIZER_BLAKE3,
-            max_tokens,
-        ),
+    let report = if let Some(path) = chunking.context_labels {
+        ingest_with_context_labels(root, tenant, source, data_dir, &path)
+    } else {
+        let max_tokens = usize::from(chunking.max_tokens);
+        let chunker = match chunking.tokenizer {
+            Some(path) => Chunker::from_file(&path, max_tokens),
+            None => Chunker::from_pinned_file(
+                Path::new(DEFAULT_TOKENIZER_PATH),
+                DEFAULT_TOKENIZER_BLAKE3,
+                max_tokens,
+            ),
+        }
+        .context("loading tokenizer")?
+        .with_overlap_tokens(usize::from(chunking.overlap_tokens))
+        .map_err(|error| CliExit::invalid(error.into()))?
+        .with_keyword_context(chunking.keyword_context);
+        ingest_with_chunker(root, tenant, source, data_dir, &chunker)
     }
-    .context("loading tokenizer")?
-    .with_overlap_tokens(usize::from(chunking.overlap_tokens))
-    .map_err(|error| CliExit::invalid(error.into()))?
-    .with_keyword_context(chunking.keyword_context);
-
-    // Import files before checking index freshness.
-    let report =
-        ingest_with_chunker(root, tenant, source, data_dir, &chunker).map_err(|error| {
-            if matches!(error, IngestError::InvalidInput(_)) {
-                CliExit::invalid(error.into())
-            } else {
-                CliExit::operational(error.into())
-            }
-        })?;
+    .map_err(|error| {
+        if matches!(error, IngestError::InvalidInput(_)) {
+            CliExit::invalid(error.into())
+        } else {
+            CliExit::operational(error.into())
+        }
+    })?;
 
     // Match `ingest.rs`: when every file failed, SQLite rolled back (and a fresh data dir
     // has no schema yet), so skip index inspection and still emit the failure report.

@@ -1,4 +1,5 @@
 mod chunking;
+mod context;
 mod discovery;
 mod files;
 mod parsing;
@@ -87,6 +88,39 @@ pub fn ingest_with_chunker(
     data_dir: &Path,
     chunker: &Chunker,
 ) -> Result<IngestReport, IngestError> {
+    ingest_chunks(root, tenant, source, data_dir, chunker, None)
+}
+
+/// Import cached search labels with pinned BGE chunking and a 512-token index limit.
+///
+/// # Errors
+///
+/// Returns an error if the cache is invalid, a chunk has no matching label that fits,
+/// or the source or database cannot be imported.
+pub fn ingest_with_context_labels(
+    root: &Path,
+    tenant: &str,
+    source: &str,
+    data_dir: &Path,
+    labels_path: &Path,
+) -> Result<IngestReport, IngestError> {
+    let labels = context::Labels::load(labels_path)?;
+    let chunker = Chunker::from_pinned_file(
+        Path::new(DEFAULT_TOKENIZER_PATH),
+        DEFAULT_TOKENIZER_BLAKE3,
+        DEFAULT_MAX_TOKENS - context::LABEL_HEADROOM,
+    )?;
+    ingest_chunks(root, tenant, source, data_dir, &chunker, Some(&labels))
+}
+
+fn ingest_chunks(
+    root: &Path,
+    tenant: &str,
+    source: &str,
+    data_dir: &Path,
+    chunker: &Chunker,
+    labels: Option<&context::Labels>,
+) -> Result<IngestReport, IngestError> {
     if tenant
         .trim()
         .is_empty()
@@ -116,8 +150,6 @@ pub fn ingest_with_chunker(
     }
     let max_document_bytes =
         transaction.limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH)? as u64;
-    let config_hash = chunker.config_hash();
-
     let mut report = IngestReport::default();
     for relative_path in discovered.relative_paths {
         let bytes =
@@ -147,6 +179,14 @@ pub fn ingest_with_chunker(
             source,
             relative_path: &relative_path,
         };
+        let document_labels = labels.map(|labels| labels.for_document(source, &relative_path));
+        let enriched_hash;
+        let config_hash = if let Some(document_labels) = &document_labels {
+            enriched_hash = document_labels.config_hash(chunker.config_hash());
+            &enriched_hash
+        } else {
+            chunker.config_hash()
+        };
         let state = corpus::check_document_state(&transaction, &key, &revision, config_hash)?;
         if matches!(state, corpus::PreviousState::Unchanged) {
             report.unchanged += 1;
@@ -171,7 +211,7 @@ pub fn ingest_with_chunker(
             .unwrap_or(&relative_path);
         let format = document_format(Path::new(&relative_path));
         let parsed = parse_document(text, filename, format);
-        let chunks = match chunker.chunk_document(text, &parsed) {
+        let mut chunks = match chunker.chunk_document(text, &parsed) {
             Ok(chunks) => chunks,
             Err(error) => {
                 report
@@ -183,6 +223,9 @@ pub fn ingest_with_chunker(
                 continue;
             }
         };
+        if let Some(document_labels) = document_labels {
+            document_labels.apply(chunker, text, &relative_path, &mut chunks)?;
+        }
 
         match corpus::save_document_and_chunks(
             &mut transaction,

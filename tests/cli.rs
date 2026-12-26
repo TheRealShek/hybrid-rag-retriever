@@ -13,6 +13,112 @@ fn temp_fixture(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn cached_context_updates_index_inputs_without_changing_source_bytes() {
+    let fixture = temp_fixture("context-labels");
+    let docs = fixture.join("docs");
+    let data = fixture.join("data");
+    let labels = fixture.join("labels.jsonl");
+    fs::create_dir(&docs).unwrap();
+    let source = "Original passage.";
+    fs::write(docs.join("passage.txt"), source).unwrap();
+
+    let write_label = |label: &str, heading: &str| {
+        fs::write(
+            &labels,
+            serde_json::json!({
+                "source_id": "book",
+                "relative_path": "passage.txt",
+                "start_byte": 0,
+                "end_byte": source.len(),
+                "content_hash": blake3::hash(source.as_bytes()).to_hex().to_string(),
+                "heading": heading,
+                "label": label,
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let ingest = || {
+        Command::new(env!("CARGO_BIN_EXE_hrr"))
+            .arg("--data-dir")
+            .arg(&data)
+            .arg("--json")
+            .arg("ingest")
+            .arg(&docs)
+            .args(["--tenant", "ws", "--source", "book", "--context-labels"])
+            .arg(&labels)
+            .output()
+            .unwrap()
+    };
+
+    let index = data.join("keyword-index/corpus.blake3");
+    write_label("firstlabel", "passage.txt");
+    let first = ingest();
+    assert!(
+        first
+            .status
+            .success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let fingerprint = fs::read(&index).unwrap();
+    let repeated = ingest();
+    assert!(
+        repeated
+            .status
+            .success()
+    );
+    let report: serde_json::Value = serde_json::from_slice(&repeated.stdout).unwrap();
+    assert_eq!(report["unchanged"], 1);
+
+    let long_label = format!("secondlabel {}", "extra ".repeat(600));
+    write_label(&long_label, "passage.txt");
+    let updated = ingest();
+    assert!(
+        updated
+            .status
+            .success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    let updated_fingerprint = fs::read(&index).unwrap();
+    assert_ne!(updated_fingerprint, fingerprint);
+    let db = rusqlite::Connection::open(data.join("corpus.sqlite3")).unwrap();
+    let (body, start, end, prefix, tokens): (Vec<u8>, i64, i64, String, i64) = db
+        .query_row(
+            "SELECT original, start_byte, end_byte, context_prefix, token_count
+         FROM chunks JOIN documents USING (tenant_id, source_id, relative_path, revision)",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(&body[start as usize..end as usize], source.as_bytes());
+    assert!(prefix.starts_with("secondlabel "));
+    assert!(tokens <= 512);
+
+    write_label("incorrect", "Wrong heading");
+    let failed = ingest();
+    assert_eq!(
+        failed
+            .status
+            .code(),
+        Some(2)
+    );
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("missing context label"));
+    assert_eq!(fs::read(index).unwrap(), updated_fingerprint);
+    drop(db);
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
 fn all_failed_first_import_exits_three_and_emits_failure_report() {
     let fixture = temp_fixture("cli-all-failed");
     let docs = fixture.join("docs");

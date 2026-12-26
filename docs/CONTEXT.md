@@ -26,6 +26,8 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Context** is the document title and enclosing headings that help explain a passage in isolation.
 
+**Search label** is a short generated phrase about a chunk’s topic and developer task. Contextual ingestion reads frozen labels and prepends them to the heading context used by both indexes.
+
 **Index text** is the text a retrieval method uses to find a chunk. It can include context alongside the original passage.
 
 **Embedding** is a numeric vector produced by a model from text. Vector search compares embeddings to rank passages by similarity.

@@ -18,7 +18,7 @@ pub use ingest::{
     BlockKind, Chunk, ChunkError, Chunker, DEFAULT_MAX_TOKENS, DEFAULT_TOKENIZER_BLAKE3,
     DEFAULT_TOKENIZER_PATH, DiscoveredSource, DiscoveryError, DocumentBlock, DocumentFailure,
     DocumentFormat, IngestError, IngestReport, ParsedDocument, TOKENIZER_ID, TOKENIZER_REVISION,
-    discover_source, ingest, ingest_with_chunker, parse_document,
+    discover_source, ingest, ingest_with_chunker, ingest_with_context_labels, parse_document,
 };
 #[cfg(feature = "embeddings")]
 pub use search::{

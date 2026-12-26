@@ -70,7 +70,7 @@ flowchart LR
     Lib --> Search["src/search.rs"]
     Lib --> Eval["src/eval.rs"]
 
-    Ingest --> IMods["discovery.rs / files.rs / parsing.rs / chunking.rs"]
+    Ingest --> IMods["discovery.rs / files.rs / parsing.rs / chunking.rs / context.rs"]
     IMods --> Scaff["parsing/scaffolding.rs"]
     Corpus --> CRead["corpus/read.rs"]
     Search --> KW["keyword.rs + bm25.rs"]
@@ -84,7 +84,7 @@ flowchart LR
 | Layer | Responsibility | Key files |
 |---|---|---|
 | Binary & CLI | Argument parsing, exit codes, plain-text / JSON formatting | [src/main.rs](../src/main.rs), [src/cli.rs](../src/cli.rs), [src/cli/args.rs](../src/cli/args.rs), [src/cli/output.rs](../src/cli/output.rs), [src/cli/vector.rs](../src/cli/vector.rs), [src/cli/hybrid.rs](../src/cli/hybrid.rs) |
-| Ingestion | Source scanning, file integrity checks, structure parsing, scaffolding detection, token-bounded chunking | [src/ingest.rs](../src/ingest.rs), [src/ingest/discovery.rs](../src/ingest/discovery.rs), [src/ingest/files.rs](../src/ingest/files.rs), [src/ingest/parsing.rs](../src/ingest/parsing.rs), [src/ingest/parsing/scaffolding.rs](../src/ingest/parsing/scaffolding.rs), [src/ingest/chunking.rs](../src/ingest/chunking.rs) |
+| Ingestion | Source scanning, file integrity checks, structure parsing, scaffolding detection, token-bounded chunking and cached labels | [src/ingest.rs](../src/ingest.rs), [src/ingest/discovery.rs](../src/ingest/discovery.rs), [src/ingest/files.rs](../src/ingest/files.rs), [src/ingest/parsing.rs](../src/ingest/parsing.rs), [src/ingest/parsing/scaffolding.rs](../src/ingest/parsing/scaffolding.rs), [src/ingest/chunking.rs](../src/ingest/chunking.rs), [src/ingest/context.rs](../src/ingest/context.rs) |
 | Corpus store | SQLite schema, `corpus_settings` binding, BLAKE3 fingerprinting, occurrence text lookup | [src/corpus.rs](../src/corpus.rs), [src/corpus/read.rs](../src/corpus/read.rs) |
 | Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, min-max convex fusion + weighted RRF, Nemotron reranking, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/reranker.rs](../src/search/reranker.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
 | Evaluation | Question loading/validation, Recall@5, Hit@5, MRR, nDCG@5, raw vs. packed hybrid comparison | [src/eval.rs](../src/eval.rs), [src/eval/vector.rs](../src/eval/vector.rs), [src/eval/hybrid.rs](../src/eval/hybrid.rs) |
@@ -117,7 +117,9 @@ flowchart TD
     Read -->|File error| Retain["Report failure, keep prior revision"]
     Read -->|Changed mid-read| Abort["Abort & roll back"]
 
-    Parse -->|Valid| Save["Upsert document & replace chunk rows"]
+    Parse -->|Valid| Context["Apply cached search label if enabled"]
+    Context -->|Valid| Save["Upsert document & replace chunk rows"]
+    Context -->|Missing label or cannot fit| Abort
     Parse -->|Error| Retain
 
     Skip --> Verify["Verify root still matches"]
@@ -132,6 +134,8 @@ The parser keeps introductory prose and its following code example as separate b
 
 Default settings: `512` max tokens (including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
 
+With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
+
 ```mermaid
 flowchart LR
     Doc["Original Markdown / text"] --> Parse["Parser: title, headings, block ranges, scaffolding"]
@@ -141,7 +145,7 @@ flowchart LR
     Keep --> Chunk["Chunker: recount tokens & BLAKE3 hash inputs"]
     Split --> Chunk
     Chunk --> Cite["Citation: revision, full heading path, [start, end)"]
-    Chunk --> Input["Index input: context prefix (vector; BM25 unless --no-keyword-context) + passage"]
+    Chunk --> Input["Index input: optional label + heading context + original passage"]
 ```
 
 ### 4.3 Keyword search (Phase 2)
