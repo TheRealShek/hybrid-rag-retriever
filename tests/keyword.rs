@@ -355,3 +355,226 @@ fn body_only_keyword_context_omits_headings_and_rejects_mixed_dir() {
     drop(conn);
     fs::remove_dir_all(fixture).unwrap();
 }
+
+#[test]
+fn search_with_explain_matches_real_scorer_and_handles_edge_cases() {
+    let documents = [
+        KeywordDocument {
+            tenant_id: "ws",
+            source_id: "book",
+            relative_path: "a.md",
+            revision: [1u8; 32],
+            chunk_index: 0,
+            range: 0..40,
+            heading_path_json: "[\"Cargo\"]",
+            token_count: 10,
+            index_text: "Cargo workspace package member run single",
+        },
+        KeywordDocument {
+            tenant_id: "ws",
+            source_id: "book",
+            relative_path: "b.md",
+            revision: [2u8; 32],
+            chunk_index: 0,
+            range: 0..32,
+            heading_path_json: "[\"Cargo\"]",
+            token_count: 8,
+            index_text: "cargo cargo cargo debug info",
+        },
+        KeywordDocument {
+            tenant_id: "other",
+            source_id: "book",
+            relative_path: "c.md",
+            revision: [3u8; 32],
+            chunk_index: 0,
+            range: 0..16,
+            heading_path_json: "[\"Other\"]",
+            token_count: 4,
+            index_text: "unicorn absentterm",
+        },
+    ];
+    let index = KeywordIndex::new_in_memory(&documents).unwrap();
+
+    let query = "Cargo, CARGO! workspace missingTerm";
+    let plain = index
+        .search(query, "ws", None, 10)
+        .unwrap();
+    let explained = index
+        .search_with_explain(query, "ws", None, 10)
+        .unwrap();
+
+    assert_eq!(
+        explained.analyzed_terms,
+        vec!["cargo", "missingterm", "workspace"]
+    );
+    assert_eq!(explained.search_label_weight, Some(0.25));
+    assert_eq!(
+        explained
+            .hits
+            .len(),
+        plain.len()
+    );
+
+    for (plain_hit, explained_hit) in plain
+        .iter()
+        .zip(&explained.hits)
+    {
+        assert_eq!(&explained_hit.hit, plain_hit);
+
+        let sum: f32 = explained_hit
+            .matched_terms
+            .iter()
+            .map(|term| term.contribution)
+            .sum();
+        assert!(
+            (sum - plain_hit.score).abs() < 1e-5,
+            "term sum {sum} != hit score {}",
+            plain_hit.score
+        );
+
+        for pair in explained_hit
+            .matched_terms
+            .windows(2)
+        {
+            assert!(
+                pair[0].contribution >= pair[1].contribution,
+                "matched terms should be sorted descending: {pair:?}"
+            );
+        }
+
+        let mut covered: Vec<&str> = explained_hit
+            .matched_terms
+            .iter()
+            .map(|term| {
+                term.term
+                    .as_str()
+            })
+            .chain(
+                explained_hit
+                    .absent_terms
+                    .iter()
+                    .map(String::as_str),
+            )
+            .collect();
+        covered.sort_unstable();
+        assert_eq!(covered, vec!["cargo", "missingterm", "workspace"]);
+    }
+
+    // Punctuation-only query returns empty analyzed terms and hits.
+    let punctuation = index
+        .search_with_explain("!!! ---", "ws", None, 5)
+        .unwrap();
+    assert!(
+        punctuation
+            .analyzed_terms
+            .is_empty()
+    );
+    assert!(
+        punctuation
+            .hits
+            .is_empty()
+    );
+
+    // Scope-filtered no-match still reports analyzed terms.
+    let no_match = index
+        .search_with_explain("unicorn", "ws", None, 5)
+        .unwrap();
+    assert_eq!(no_match.analyzed_terms, vec!["unicorn"]);
+    assert!(
+        no_match
+            .hits
+            .is_empty()
+    );
+}
+
+#[test]
+fn load_explain_context_rejects_stale_and_unpinned_snapshots() {
+    let fixture = temp_fixture("explain-stale-snapshot");
+    let docs = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("note.md"), "# Guide\n\nSnapshot token here.\n").unwrap();
+
+    ingest(&docs, "ws", "book", &data_dir).unwrap();
+    let pinned = KeywordIndex::build_snapshot(&data_dir).unwrap();
+    let explained = pinned
+        .search_with_explain("snapshot", "ws", None, 5)
+        .unwrap();
+    assert_eq!(
+        explained
+            .hits
+            .len(),
+        1
+    );
+    let hit_refs: Vec<_> = explained
+        .hits
+        .iter()
+        .map(|entry| &entry.hit)
+        .collect();
+
+    // Unpinned readers have no captured fingerprint and must be rejected.
+    let unpinned = KeywordIndex::open(&data_dir).unwrap();
+    assert!(matches!(
+        unpinned.load_explain_context(&data_dir, &hit_refs),
+        Err(KeywordError::InvalidInput(_))
+    ));
+
+    // Fresh pinned snapshot loads context cleanly.
+    let (keyword_context, contexts) = pinned
+        .load_explain_context(&data_dir, &hit_refs)
+        .unwrap();
+    assert!(keyword_context);
+    assert_eq!(contexts.len(), 1);
+
+    // Mutate only chunk metadata for the same document revision.
+    let conn = rusqlite::Connection::open(data_dir.join("corpus.sqlite3")).unwrap();
+    let changed = conn
+        .execute(
+            "UPDATE chunks SET context_prefix = 'Changed\nGuide', keyword_input_hash = zeroblob(32)",
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+
+    assert!(matches!(
+        pinned.load_explain_context(&data_dir, &hit_refs),
+        Err(KeywordError::StaleSnapshot)
+    ));
+    assert!(
+        KeywordIndex::open_current_snapshot(&data_dir)
+            .unwrap()
+            .is_none()
+    );
+
+    // Rebuilding the active on-disk index must not make the old pinned snapshot valid.
+    KeywordIndex::build_from_sqlite(&data_dir).unwrap();
+    assert!(matches!(
+        pinned.load_explain_context(&data_dir, &hit_refs),
+        Err(KeywordError::StaleSnapshot)
+    ));
+
+    // A newly opened current snapshot succeeds against the updated SQLite state.
+    let current = KeywordIndex::open_current_snapshot(&data_dir)
+        .unwrap()
+        .expect("rebuilt index should match SQLite");
+    let current_explained = current
+        .search_with_explain("snapshot", "ws", None, 5)
+        .unwrap();
+    let current_refs: Vec<_> = current_explained
+        .hits
+        .iter()
+        .map(|entry| &entry.hit)
+        .collect();
+    let (_, current_contexts) = current
+        .load_explain_context(&data_dir, &current_refs)
+        .unwrap();
+    // With a differing keyword_input_hash, the first line is classified as a search label.
+    assert_eq!(current_contexts[0].heading_context, "Guide");
+    assert!(current_contexts[0].has_search_label);
+
+    drop(current);
+    drop(unpinned);
+    drop(pinned);
+    drop(conn);
+    fs::remove_dir_all(fixture).unwrap();
+}

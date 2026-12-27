@@ -101,6 +101,85 @@ pub(crate) fn load_chunk_texts_from<'a>(
     Ok(texts)
 }
 
+/// Original passage text plus indexing metadata for one chunk, loaded only for `--explain`.
+pub(crate) struct ChunkDetail {
+    pub(crate) text: String,
+    #[cfg_attr(not(feature = "embeddings"), allow(dead_code))]
+    pub(crate) heading_path_json: String,
+    pub(crate) context_prefix: String,
+    pub(crate) code_language: Option<String>,
+    #[cfg_attr(not(feature = "embeddings"), allow(dead_code))]
+    pub(crate) token_count: usize,
+    pub(crate) keyword_input_hash: Vec<u8>,
+    pub(crate) document_config_hash: Option<Vec<u8>>,
+}
+
+/// Fetch original chunk text and indexing metadata by location in caller order.
+pub(crate) fn load_chunk_details_from<'a>(
+    connection: &Connection,
+    locations: impl IntoIterator<Item = ChunkLocation<&'a str>>,
+) -> Result<Vec<ChunkDetail>, CorpusReadError> {
+    let locations = locations.into_iter();
+    let mut document_statement = connection.prepare_cached(
+        "SELECT original FROM documents
+         WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4",
+    )?;
+    let mut chunk_statement = connection.prepare_cached(
+        "SELECT heading_path_json, context_prefix, code_language, token_count,
+                keyword_input_hash, config_hash
+         FROM chunks LEFT JOIN document_chunk_state
+             USING (tenant_id, source_id, relative_path, revision)
+         WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3
+               AND revision = ?4 AND start_byte = ?5 AND end_byte = ?6",
+    )?;
+
+    let mut details = Vec::with_capacity(
+        locations
+            .size_hint()
+            .0,
+    );
+    for location in locations {
+        let original: Vec<u8> = document_statement.query_row(
+            params![
+                location.tenant_id,
+                location.source_id,
+                location.relative_path,
+                location
+                    .revision
+                    .as_slice(),
+            ],
+            |row| row.get(0),
+        )?;
+        let text = chunk_text(&original, &location)?.to_owned();
+        let detail = chunk_statement.query_row(
+            params![
+                location.tenant_id,
+                location.source_id,
+                location.relative_path,
+                location
+                    .revision
+                    .as_slice(),
+                location.start_byte as i64,
+                location.end_byte as i64,
+            ],
+            |row| {
+                Ok(ChunkDetail {
+                    text,
+                    heading_path_json: row.get(0)?,
+                    context_prefix: row.get(1)?,
+                    code_language: row.get(2)?,
+                    token_count: row.get::<_, i64>(3)? as usize,
+                    keyword_input_hash: row.get(4)?,
+                    document_config_hash: row.get(5)?,
+                })
+            },
+        )?;
+        details.push(detail);
+    }
+
+    Ok(details)
+}
+
 fn chunk_text<'a>(
     original: &'a [u8],
     location: &ChunkLocation<&str>,

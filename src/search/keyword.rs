@@ -14,15 +14,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::TransactionBehavior;
 use rustix::fs::{CWD, FlockOperation, RenameFlags, flock, renameat_with};
 use tantivy::collector::{Collector, SegmentCollector};
-use tantivy::query::{BooleanQuery, BoostQuery, ConstScoreQuery, Occur, Query, TermQuery};
+use tantivy::query::{
+    BooleanQuery, BoostQuery, ConstScoreQuery, EnableScoring, Occur, Query, Scorer, TermQuery,
+};
 use tantivy::schema::{
     BytesOptions, Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions,
     Value,
 };
 use tantivy::tokenizer::{LowerCaser, SimpleTokenizer, TextAnalyzer};
 use tantivy::{
-    DocAddress, DocId, Index, IndexReader, IndexWriter, ReloadPolicy, Score, SegmentReader,
-    TantivyDocument, TantivyError, Term,
+    DocAddress, DocId, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher,
+    SegmentReader, TantivyDocument, TantivyError, Term,
 };
 
 use super::compare_ranked_hits;
@@ -84,6 +86,50 @@ impl KeywordHit {
     }
 }
 
+/// Exact Tantivy BM25 contribution for one analyzed query term against a hit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeywordTermExplanation {
+    pub term: String,
+    /// Sum of `index_text_score` and `search_label_score` from the real scorer.
+    pub contribution: f32,
+    /// Exact BM25 contribution from the combined `index_text` field (`0.0` if absent).
+    pub index_text_score: f32,
+    /// Exact boosted BM25 contribution from `search_label` (`0.0` if absent or unused).
+    pub search_label_score: f32,
+}
+
+/// Exact Tantivy scorer breakdown for one [`KeywordHit`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeywordHitExplanation {
+    pub hit: KeywordHit,
+    /// Matched terms ordered by descending contribution, then ascending term.
+    pub matched_terms: Vec<KeywordTermExplanation>,
+    /// Analyzed query terms absent from both `index_text` and `search_label`.
+    pub absent_terms: Vec<String>,
+}
+
+/// Search results plus exact per-term BM25 explanations from [`KeywordIndex::search_with_explain`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeywordSearchExplanation {
+    /// Distinct lowercase terms produced by `simple_lower`, in sorted order.
+    pub analyzed_terms: Vec<String>,
+    /// Boost applied to `search_label` matches (`None` if the index schema lacks that field).
+    pub search_label_weight: Option<f32>,
+    pub hits: Vec<KeywordHitExplanation>,
+}
+
+/// Original passage text and keyword-indexing context for one hit, loaded for `--explain`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeywordPassageContext {
+    pub text: String,
+    /// Heading/context prefix actually indexed into `index_text` (empty when disabled).
+    pub heading_context: String,
+    /// Fenced code language prepended into `index_text`, if present.
+    pub code_language: Option<String>,
+    /// Whether this chunk had a separate boosted `search_label` indexed.
+    pub has_search_label: bool,
+}
+
 /// Errors produced when building, opening, or searching the Tantivy keyword index.
 #[derive(Debug, thiserror::Error)]
 pub enum KeywordError {
@@ -99,6 +145,8 @@ pub enum KeywordError {
     MissingIndex(PathBuf),
     #[error("corrupt keyword record: {0}")]
     CorruptRecord(String),
+    #[error("keyword index snapshot is stale because the corpus changed concurrently")]
+    StaleSnapshot,
 }
 
 impl From<CorpusReadError> for KeywordError {
@@ -264,7 +312,14 @@ pub struct KeywordIndex {
     index: Index,
     reader: IndexReader,
     fields: KeywordSchema,
+    snapshot_fingerprint: Option<String>,
 }
+
+type SearchOutcome = (
+    BTreeSet<String>,
+    Vec<(KeywordHit, DocAddress)>,
+    Option<Searcher>,
+);
 
 impl KeywordIndex {
     /// Build an in-memory keyword index for tests and side-by-side comparison with
@@ -290,6 +345,7 @@ impl KeywordIndex {
             index,
             reader,
             fields,
+            snapshot_fingerprint: None,
         })
     }
 
@@ -330,6 +386,7 @@ impl KeywordIndex {
             index,
             reader,
             fields,
+            snapshot_fingerprint: None,
         })
     }
 
@@ -373,6 +430,33 @@ impl KeywordIndex {
             .num_docs()
     }
 
+    /// Open a pinned (`ReloadPolicy::Manual`) snapshot when `data_dir/keyword-index`
+    /// matches the current `corpus.sqlite3` fingerprint, or `Ok(None)` if missing or stale.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if locking fails, SQLite cannot be read, or the index is corrupt.
+    pub fn open_current_snapshot(data_dir: &Path) -> Result<Option<Self>, KeywordError> {
+        let Some(snapshot) = open_snapshot(data_dir)? else {
+            return Ok(None);
+        };
+        let connection = corpus::open_for_read(data_dir)?;
+        if snapshot.fingerprint != corpus_fingerprint(&connection)? {
+            return Ok(None);
+        }
+        Ok(Some(snapshot.index))
+    }
+
+    /// Rebuild `data_dir/keyword-index` and return a pinned (`ReloadPolicy::Manual`)
+    /// snapshot opened before releasing the exclusive publication lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::build_from_sqlite`].
+    pub fn build_snapshot(data_dir: &Path) -> Result<Self, KeywordError> {
+        Ok(build_and_open_snapshot(data_dir)?.index)
+    }
+
     /// Fetch the original UTF-8 passage text for each hit from `corpus.sqlite3` in a
     /// single read-only connection.
     ///
@@ -391,6 +475,71 @@ impl KeywordIndex {
         )?)
     }
 
+    /// Fetch original passage text plus keyword-indexing context for each hit in a
+    /// single read-only SQLite transaction, validating that SQLite still matches this
+    /// pinned snapshot's fingerprint. Returns `(keyword_context_enabled, details)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KeywordError::InvalidInput`] if `self` was not opened as a pinned
+    /// snapshot, [`KeywordError::StaleSnapshot`] if the corpus changed concurrently,
+    /// or propagates SQLite/corrupt-record errors.
+    pub fn load_explain_context(
+        &self,
+        data_dir: &Path,
+        hits: &[&KeywordHit],
+    ) -> Result<(bool, Vec<KeywordPassageContext>), KeywordError> {
+        let expected_fingerprint = self
+            .snapshot_fingerprint
+            .as_deref()
+            .ok_or_else(|| {
+                KeywordError::InvalidInput(
+                    "explain context requires a pinned snapshot; use open_current_snapshot or build_snapshot"
+                        .into(),
+                )
+            })?;
+        let mut connection = corpus::open_for_read(data_dir)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        if corpus_fingerprint(&transaction)? != expected_fingerprint {
+            return Err(KeywordError::StaleSnapshot);
+        }
+
+        let keyword_context = corpus::keyword_context_enabled(&transaction)?;
+        if hits.is_empty() {
+            return Ok((keyword_context, Vec::new()));
+        }
+
+        let details = corpus::load_chunk_details_from(
+            &transaction,
+            hits.iter()
+                .map(|hit| hit.location()),
+        )?;
+        let contexts = details
+            .into_iter()
+            .map(|detail| {
+                let (heading_context, search_label) = split_keyword_context(
+                    keyword_context,
+                    &detail.context_prefix,
+                    detail
+                        .code_language
+                        .as_deref(),
+                    &detail.text,
+                    detail
+                        .document_config_hash
+                        .as_deref(),
+                    &detail.keyword_input_hash,
+                );
+                KeywordPassageContext {
+                    text: detail.text,
+                    heading_context,
+                    code_language: detail.code_language,
+                    has_search_label: !search_label.is_empty(),
+                }
+            })
+            .collect();
+        Ok((keyword_context, contexts))
+    }
+
     /// Search eligible chunks matching any distinct literal query term within one tenant
     /// and optional source subset. Results are ordered by descending BM25 score, then
     /// ascending source ID, relative path, start byte, and end byte (including ties at
@@ -407,6 +556,154 @@ impl KeywordIndex {
         sources: Option<&[&str]>,
         limit: usize,
     ) -> Result<Vec<KeywordHit>, KeywordError> {
+        let (_terms, ranked, _searcher) = self.execute_search(query, tenant_id, sources, limit)?;
+        Ok(ranked
+            .into_iter()
+            .map(|(hit, _address)| hit)
+            .collect())
+    }
+
+    /// Search eligible chunks and attach exact per-term BM25 contributions from Tantivy's
+    /// real scorer for each returned hit.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::search`].
+    pub fn search_with_explain(
+        &self,
+        query: &str,
+        tenant_id: &str,
+        sources: Option<&[&str]>,
+        limit: usize,
+    ) -> Result<KeywordSearchExplanation, KeywordError> {
+        let (terms, ranked, searcher) = self.execute_search(query, tenant_id, sources, limit)?;
+        let search_label_weight = self
+            .fields
+            .search_label
+            .map(|_| SEARCH_LABEL_WEIGHT);
+        let analyzed_terms: Vec<String> = terms
+            .iter()
+            .cloned()
+            .collect();
+
+        let (false, Some(searcher)) = (ranked.is_empty(), searcher) else {
+            return Ok(KeywordSearchExplanation {
+                analyzed_terms,
+                search_label_weight,
+                hits: Vec::new(),
+            });
+        };
+
+        let scoring = EnableScoring::enabled_from_searcher(&searcher);
+        let mut body_weights = Vec::with_capacity(terms.len());
+        let mut label_weights = Vec::with_capacity(terms.len());
+        for term_text in &terms {
+            let body_term = Term::from_field_text(
+                self.fields
+                    .index_text,
+                term_text,
+            );
+            let body_weight = if searcher.doc_freq(&body_term)? > 0 {
+                Some(TermQuery::new(body_term, IndexRecordOption::WithFreqs).weight(scoring)?)
+            } else {
+                None
+            };
+            let label_weight = match self
+                .fields
+                .search_label
+            {
+                Some(field) => {
+                    let label_term = Term::from_field_text(field, term_text);
+                    if searcher.doc_freq(&label_term)? > 0 {
+                        Some(
+                            BoostQuery::new(
+                                Box::new(TermQuery::new(label_term, IndexRecordOption::WithFreqs)),
+                                SEARCH_LABEL_WEIGHT,
+                            )
+                            .weight(scoring)?,
+                        )
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            body_weights.push(body_weight);
+            label_weights.push(label_weight);
+        }
+
+        let mut explained_hits = Vec::with_capacity(ranked.len());
+        for (hit, address) in ranked {
+            let segment_reader = searcher.segment_reader(address.segment_ord);
+            let mut matched_terms = Vec::new();
+            let mut absent_terms = Vec::new();
+
+            for (index, term_text) in analyzed_terms
+                .iter()
+                .enumerate()
+            {
+                let mut matched = false;
+                let mut index_text_score = 0.0f32;
+                let mut search_label_score = 0.0f32;
+
+                if let Some(weight) = &body_weights[index] {
+                    let mut scorer = weight.scorer(segment_reader, 1.0)?;
+                    if let Some(score) = score_doc(&mut *scorer, address.doc_id) {
+                        index_text_score = score;
+                        matched = true;
+                    }
+                }
+                if let Some(weight) = &label_weights[index] {
+                    let mut scorer = weight.scorer(segment_reader, 1.0)?;
+                    if let Some(score) = score_doc(&mut *scorer, address.doc_id) {
+                        search_label_score = score;
+                        matched = true;
+                    }
+                }
+
+                if matched {
+                    matched_terms.push(KeywordTermExplanation {
+                        term: term_text.clone(),
+                        contribution: index_text_score + search_label_score,
+                        index_text_score,
+                        search_label_score,
+                    });
+                } else {
+                    absent_terms.push(term_text.clone());
+                }
+            }
+
+            matched_terms.sort_by(|left, right| {
+                right
+                    .contribution
+                    .total_cmp(&left.contribution)
+                    .then_with(|| {
+                        left.term
+                            .cmp(&right.term)
+                    })
+            });
+
+            explained_hits.push(KeywordHitExplanation {
+                hit,
+                matched_terms,
+                absent_terms,
+            });
+        }
+
+        Ok(KeywordSearchExplanation {
+            analyzed_terms,
+            search_label_weight,
+            hits: explained_hits,
+        })
+    }
+
+    fn execute_search(
+        &self,
+        query: &str,
+        tenant_id: &str,
+        sources: Option<&[&str]>,
+        limit: usize,
+    ) -> Result<SearchOutcome, KeywordError> {
         if query
             .trim()
             .is_empty()
@@ -434,7 +731,7 @@ impl KeywordIndex {
 
         let terms = self.analyze_distinct_terms(query)?;
         if terms.is_empty() {
-            return Ok(Vec::new());
+            return Ok((terms, Vec::new(), None));
         }
 
         // Nest text SHOULD clauses inside a required MUST sub-query so scope filters
@@ -518,7 +815,7 @@ impl KeywordIndex {
             .searcher();
         let mut raw_hits = searcher.search(&combined, &AllMatchesCollector)?;
         if raw_hits.is_empty() {
-            return Ok(Vec::new());
+            return Ok((terms, Vec::new(), Some(searcher)));
         }
 
         raw_hits.sort_by(|left, right| {
@@ -543,13 +840,14 @@ impl KeywordIndex {
                 break;
             }
             let document: TantivyDocument = searcher.doc(address)?;
-            hits.push(
+            hits.push((
                 self.fields
                     .hit_from_document(&document, score)?,
-            );
+                address,
+            ));
         }
 
-        hits.sort_by(|left, right| {
+        hits.sort_by(|(left, _), (right, _)| {
             compare_ranked_hits(
                 (
                     left.score,
@@ -568,7 +866,7 @@ impl KeywordIndex {
             )
         });
         hits.truncate(limit);
-        Ok(hits)
+        Ok((terms, hits, Some(searcher)))
     }
 
     fn analyze_distinct_terms(&self, query: &str) -> Result<BTreeSet<String>, KeywordError> {
@@ -605,7 +903,8 @@ pub(crate) struct IndexSnapshot {
 /// releasing the exclusive publication lock.
 pub(crate) fn build_and_open_snapshot(data_dir: &Path) -> Result<IndexSnapshot, KeywordError> {
     let (lock_file, fingerprint) = build_and_publish_locked(data_dir)?;
-    let index = KeywordIndex::open_with_reload_policy(data_dir, ReloadPolicy::Manual)?;
+    let mut index = KeywordIndex::open_with_reload_policy(data_dir, ReloadPolicy::Manual)?;
+    index.snapshot_fingerprint = Some(fingerprint.clone());
     let dir_bytes = KeywordIndex::index_dir_bytes(data_dir)?;
     drop(lock_file);
     Ok(IndexSnapshot {
@@ -654,44 +953,25 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
         let keyword_context = corpus::keyword_context_enabled(&transaction)?;
         let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
         corpus::visit_chunks(&transaction, |chunk| -> Result<(), KeywordError> {
-            let render = |prefix| {
-                assemble_index_text(
-                    prefix,
-                    chunk
-                        .code_language
-                        .as_deref(),
-                    chunk.text,
-                )
-            };
-            let (index_text, search_label) = if keyword_context {
-                let prefix = chunk
-                    .context_prefix
-                    .as_str();
-                let full_text = render(prefix);
-
-                // Label ingestion hashes the complete text with the base chunker config,
-                // while document state records the config enriched with the label cache.
-                let has_label = !prefix.is_empty()
-                    && chunk
-                        .document_config_hash
-                        .as_deref()
-                        .is_some_and(|config| {
-                            hash_length_delimited(&[b"keyword", config, full_text.as_bytes()])
-                                != chunk
-                                    .keyword_input_hash
-                                    .as_slice()
-                        });
-                if has_label {
-                    let (label, headings) = prefix
-                        .split_once('\n')
-                        .unwrap_or((prefix, ""));
-                    (render(headings), label)
-                } else {
-                    (full_text, "")
-                }
-            } else {
-                (render(""), "")
-            };
+            let (headings, search_label) = split_keyword_context(
+                keyword_context,
+                &chunk.context_prefix,
+                chunk
+                    .code_language
+                    .as_deref(),
+                chunk.text,
+                chunk
+                    .document_config_hash
+                    .as_deref(),
+                &chunk.keyword_input_hash,
+            );
+            let index_text = assemble_index_text(
+                &headings,
+                chunk
+                    .code_language
+                    .as_deref(),
+                chunk.text,
+            );
             let location = chunk.location;
             writer.add_document(fields.to_document(
                 &KeywordDocument {
@@ -776,11 +1056,12 @@ pub(crate) fn open_snapshot(data_dir: &Path) -> Result<Option<IndexSnapshot>, Ke
     let Some(fingerprint) = stored_fingerprint(data_dir) else {
         return Ok(None);
     };
-    let index = match KeywordIndex::open_with_reload_policy(data_dir, ReloadPolicy::Manual) {
+    let mut index = match KeywordIndex::open_with_reload_policy(data_dir, ReloadPolicy::Manual) {
         Ok(index) => index,
         Err(KeywordError::MissingIndex(_)) => return Ok(None),
         Err(error) => return Err(error),
     };
+    index.snapshot_fingerprint = Some(fingerprint.clone());
     let dir_bytes = KeywordIndex::index_dir_bytes(data_dir)?;
 
     drop(lock_file);
@@ -830,6 +1111,52 @@ fn register_tokenizer(index: &Index) {
     index
         .tokenizers()
         .register(SIMPLE_LOWER_TOKENIZER, analyzer);
+}
+
+/// Score `doc_id` with a freshly positioned Tantivy scorer without violating
+/// `DocSet::seek`'s `doc <= target` precondition when the first match is past `doc_id`.
+fn score_doc(scorer: &mut dyn Scorer, doc_id: DocId) -> Option<f32> {
+    let current = scorer.doc();
+    if current == doc_id {
+        return Some(scorer.score());
+    }
+    if current > doc_id {
+        return None;
+    }
+    (scorer.seek(doc_id) == doc_id).then(|| scorer.score())
+}
+
+/// Split stored `context_prefix` into `(heading_context, search_label)` matching how
+/// `build_and_publish_locked` feeds Tantivy's `index_text` and `search_label` fields.
+fn split_keyword_context<'a>(
+    keyword_context: bool,
+    context_prefix: &'a str,
+    code_language: Option<&str>,
+    body: &str,
+    document_config_hash: Option<&[u8]>,
+    keyword_input_hash: &[u8],
+) -> (String, &'a str) {
+    if !keyword_context {
+        return (String::new(), "");
+    }
+    if context_prefix.is_empty() {
+        return (String::new(), "");
+    }
+
+    let full_text = assemble_index_text(context_prefix, code_language, body);
+    // Label ingestion hashes the complete text with the base chunker config,
+    // while document state records the config enriched with the label cache.
+    let has_label = document_config_hash.is_some_and(|config| {
+        hash_length_delimited(&[b"keyword", config, full_text.as_bytes()]) != keyword_input_hash
+    });
+    if has_label {
+        let (label, headings) = context_prefix
+            .split_once('\n')
+            .unwrap_or((context_prefix, ""));
+        (headings.to_owned(), label)
+    } else {
+        (context_prefix.to_owned(), "")
+    }
 }
 
 /// Collect every matching `(score, DocAddress)` so deterministic tie-breaking includes

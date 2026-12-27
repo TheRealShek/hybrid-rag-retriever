@@ -135,7 +135,10 @@ On restart, use only the committed active ID. Ignore abandoned staging directori
 3. Combine the ranked lists using weighted reciprocal rank fusion by default (`weight / (k + rank)`, starting at rank 1, default `k = 60` and both weights `1.0`). Use `--fusion minmax` for convex fusion (`alpha * norm(bm25) + (1 - alpha) * norm(vector)`, default `alpha = 0.5`). A missing chunk contributes zero.
 4. Rescore the first 20 fused occurrences with Nemotron before deduplication. Keep the original fusion order on ties and leave the remaining occurrences in place for backfill and alternate citations.
 5. Deduplicate results and fit the selected passages into the caller’s token budget. Preserve source attribution.
-6. With `--explain`, show each result’s source, rank in each list, fusion score and token count. Report time spent embedding the query, searching each index and combining results.
+6. With `--explain`:
+   - **BM25** reports analyzed query terms, per-term real scorer contributions (separating `index_text` and boosted `search_label` scores without inventing split scores inside `index_text`), absent terms, heading/context/body/code-language presence, whether keyword context was indexed, and `keyword_ms`.
+   - **Vector** reports exact cosine similarity, `gap_from_top`, stored headings, `context_prefix`, optional `code_language`, `token_count`, byte length, `embedding_ms`, and `vector_ms` (no fabricated per-term semantic attribution).
+   - **Hybrid** shows each result’s source, rank in each list, fusion score and token count. Report time spent embedding the query, searching each index and combining results.
 
 Implement a small reference BM25 scorer to learn how term frequency, document frequency and length normalization affect ranking. Use Tantivy for the serving path.
 

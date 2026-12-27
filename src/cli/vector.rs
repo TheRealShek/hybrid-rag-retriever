@@ -116,18 +116,29 @@ pub(crate) fn search(
         .elapsed()
         .as_secs_f64()
         * 1000.0;
+    if format.explain {
+        let details = index
+            .load_corpus_details(data_dir, &hits)
+            .context("loading vector passages for explain")?;
+        write_explained_results(
+            &hits,
+            &details,
+            SearchTimings {
+                embedding_ms,
+                vector_ms,
+            },
+            device,
+            format.json,
+        )
+        .context("writing vector search results")?;
+        return Ok(ExitCode::SUCCESS);
+    }
+
     let passages = index
         .load_corpus_passages(data_dir, &hits)
         .context("loading vector passages")?;
 
-    let timings = format
-        .explain
-        .then_some(SearchTimings {
-            embedding_ms,
-            vector_ms,
-        });
-    write_results(&hits, passages, timings, device, format.json)
-        .context("writing vector search results")?;
+    write_results(&hits, passages, device, format.json).context("writing vector search results")?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -167,7 +178,6 @@ struct SearchTimings {
 fn write_results(
     hits: &[hrr::VectorHit<'_>],
     passages: Vec<String>,
-    timings: Option<SearchTimings>,
     device: &str,
     json: bool,
 ) -> io::Result<()> {
@@ -189,25 +199,13 @@ fn write_results(
                 })
             })
             .collect();
-        let payload = if let Some(SearchTimings {
-            embedding_ms,
-            vector_ms,
-        }) = timings
-        {
-            serde_json::json!({"results": results, "device": device, "embedding_ms": embedding_ms, "vector_ms": vector_ms})
-        } else {
-            serde_json::json!({"results": results, "device": device})
-        };
+        let payload = serde_json::json!({"results": results, "device": device});
         serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
         writeln!(output)?;
     } else {
         if hits.is_empty() {
             writeln!(output, "No matches.")?;
-            if timings.is_some() {
-                writeln!(output)?;
-            }
         }
-        let passage_break = if timings.is_some() { "\n" } else { "" };
         for (rank, (hit, text)) in hits
             .iter()
             .zip(passages)
@@ -216,7 +214,7 @@ fn write_results(
             let location = hit.occurrence;
             writeln!(
                 output,
-                "[{}] {} / {} [{}..{}] (score {:.4})\n{passage_break}{text}\n",
+                "[{}] {} / {} [{}..{}] (score {:.4})\n{text}\n",
                 rank + 1,
                 location.source_id,
                 location.relative_path,
@@ -225,17 +223,119 @@ fn write_results(
                 hit.score,
             )?;
         }
-        if let Some(SearchTimings {
-            embedding_ms,
-            vector_ms,
-        }) = timings
-        {
-            writeln!(
-                output,
-                "Timings\n  embedding_ms: {embedding_ms:.2}\n  vector_ms: {vector_ms:.2}"
-            )?;
-        }
         writeln!(output, "Embedding device: {device}")?;
     }
+    output.flush()
+}
+
+fn write_explained_results(
+    hits: &[hrr::VectorHit<'_>],
+    details: &[hrr::VectorPassageDetail],
+    timings: SearchTimings,
+    device: &str,
+    json: bool,
+) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    let top_score = hits
+        .first()
+        .map(|hit| hit.score);
+
+    if json {
+        let results: Vec<_> = hits
+            .iter()
+            .zip(details)
+            .map(|(hit, detail)| {
+                let location = hit.occurrence;
+                let gap_from_top = top_score.map_or(0.0, |top| top - hit.score);
+                let byte_len = location
+                    .end_byte
+                    .saturating_sub(location.start_byte);
+                serde_json::json!({
+                    "source": location.source_id,
+                    "path": location.relative_path,
+                    "revision": blake3::Hash::from_bytes(location.revision).to_hex().to_string(),
+                    "start_byte": location.start_byte,
+                    "end_byte": location.end_byte,
+                    "score": hit.score,
+                    "text": detail.text,
+                    "explain": {
+                        "similarity": hit.score,
+                        "gap_from_top": gap_from_top,
+                        "heading_path_json": detail.heading_path_json,
+                        "context_prefix": detail.context_prefix,
+                        "code_language": detail.code_language,
+                        "token_count": detail.token_count,
+                        "byte_len": byte_len,
+                    },
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({
+            "results": results,
+            "device": device,
+            "embedding_ms": timings.embedding_ms,
+            "vector_ms": timings.vector_ms,
+        });
+        serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
+        writeln!(output)?;
+        return output.flush();
+    }
+
+    if hits.is_empty() {
+        writeln!(output, "No matches.\n")?;
+    }
+
+    for (rank, (hit, detail)) in hits
+        .iter()
+        .zip(details)
+        .enumerate()
+    {
+        let location = hit.occurrence;
+        let gap_from_top = top_score.map_or(0.0, |top| top - hit.score);
+        let byte_len = location
+            .end_byte
+            .saturating_sub(location.start_byte);
+        let context = if detail
+            .context_prefix
+            .is_empty()
+        {
+            "(none)"
+        } else {
+            &detail.context_prefix
+        };
+        writeln!(
+            output,
+            "[{}] {} / {} [{}..{}] (score {:.4})",
+            rank + 1,
+            location.source_id,
+            location.relative_path,
+            location.start_byte,
+            location.end_byte,
+            hit.score,
+        )?;
+        writeln!(output, "    headings: {}", detail.heading_path_json)?;
+        writeln!(output, "    context: {context}")?;
+        if let Some(language) = &detail.code_language {
+            writeln!(
+                output,
+                "    tokens: {} | bytes: {byte_len} | code: {language} | gap_from_top: {gap_from_top:.4}\n",
+                detail.token_count
+            )?;
+        } else {
+            writeln!(
+                output,
+                "    tokens: {} | bytes: {byte_len} | gap_from_top: {gap_from_top:.4}\n",
+                detail.token_count
+            )?;
+        }
+        writeln!(output, "{}\n", detail.text)?;
+    }
+
+    writeln!(
+        output,
+        "Timings\n  embedding_ms: {:.2}\n  vector_ms: {:.2}",
+        timings.embedding_ms, timings.vector_ms
+    )?;
+    writeln!(output, "Embedding device: {device}")?;
     output.flush()
 }

@@ -163,6 +163,8 @@ flowchart LR
     Filter --> Rank["Score BM25 (passage + 0.25 × label)"]
 ```
 
+For standalone BM25, `--explain` opens a pinned (`ReloadPolicy::Manual`) snapshot (rebuilding if missing or stale), ranks and scores each analyzed term against the returned documents with the same Tantivy `Searcher`, and verifies the pinned fingerprint inside the read-only SQLite transaction that loads passage text and indexing metadata. Concurrent corpus changes fail clearly with a stale-snapshot error. Headings and body share a field, so a term appearing in both still has one passage score. The label contribution already includes its weight.
+
 ### 4.4 Embeddings and vector search (Phase 3)
 
 With `--features embeddings`, `BgePassageEncoder` loads the pinned `tokenizer.json` and ONNX export via `ort`. Passages are right-padded to the longest sequence in the batch; queries prepend BGE's retrieval instruction before tokenization.
@@ -200,6 +202,8 @@ flowchart LR
     Dot --> Top["Bounded heap (top 50)"]
     Top --> Res["Verify fingerprint & load original bytes"]
 ```
+
+For standalone vector search, `--explain` loads passage metadata alongside the text and reports how far each similarity falls below the best match. A small gap means the model scored two passages similarly. It says nothing about whether either contains the answer.
 
 ### 4.5 Hybrid ranking and packing (Phase 4)
 

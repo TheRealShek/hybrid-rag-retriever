@@ -399,6 +399,46 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     assert!(result["results"][0]["revision"].is_string());
     assert!(result["embedding_ms"].is_number());
     assert!(result["vector_ms"].is_number());
+    let vec_explain = &result["results"][0]["explain"];
+    assert_eq!(vec_explain["similarity"], result["results"][0]["score"]);
+    assert_eq!(vec_explain["gap_from_top"], 0.0);
+    assert_eq!(vec_explain["heading_path_json"], "[\"Tokio channels\"]");
+    assert_eq!(vec_explain["context_prefix"], "Tokio channels");
+    assert!(
+        vec_explain["token_count"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(vec_explain["byte_len"], passage.len());
+
+    let plain_vec = checked(&[
+        "search",
+        "How do I send messages between tasks?",
+        "--tenant",
+        "rust",
+        "--source",
+        "tokio",
+        "--mode",
+        "vector",
+        "--limit",
+        "1",
+    ]);
+    assert!(
+        plain_vec
+            .get("embedding_ms")
+            .is_none()
+    );
+    assert!(
+        plain_vec
+            .get("vector_ms")
+            .is_none()
+    );
+    assert!(
+        plain_vec["results"][0]
+            .get("explain")
+            .is_none()
+    );
     for (tenant, source) in [("other", "tokio"), ("rust", "other")] {
         assert_eq!(
             checked(&search(tenant, source))["results"],
@@ -744,6 +784,317 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         String::from_utf8_lossy(&stale_eval.stderr)
             .contains("vector snapshot does not match this corpus")
     );
+
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn bm25_explain_reports_real_term_contributions_and_preserves_plain_output() {
+    let fixture = temp_fixture("cli-bm25-explain");
+    let docs = fixture.join("docs");
+    let data = fixture.join("data");
+    let body_only_data = fixture.join("body-only");
+    let label_data = fixture.join("label-data");
+    let labels = fixture.join("labels.jsonl");
+    fs::create_dir_all(&docs).unwrap();
+    let doc_text = "# CargoGuide\n\nRun a single package test.\n\n```rust\nfn main() {}\n```\n";
+    fs::write(docs.join("guide.md"), doc_text).unwrap();
+
+    let run_hrr = |data_dir: &std::path::Path, args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_hrr"))
+            .arg("--data-dir")
+            .arg(data_dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output
+                .status
+                .success(),
+            "args={args:?}, stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    run_hrr(
+        &data,
+        &[
+            "--json",
+            "ingest",
+            docs.to_str()
+                .unwrap(),
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+        ],
+    );
+
+    // Non-explain JSON omits explain keys and timings.
+    let plain_json: serde_json::Value = serde_json::from_str(&run_hrr(
+        &data,
+        &[
+            "--json",
+            "search",
+            "CargoGuide single rust missingword",
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+        ],
+    ))
+    .unwrap();
+    assert!(
+        plain_json
+            .get("keyword_ms")
+            .is_none()
+    );
+    assert!(
+        plain_json
+            .get("query_terms")
+            .is_none()
+    );
+    assert!(
+        plain_json["results"][0]
+            .get("explain")
+            .is_none()
+    );
+
+    // Explain JSON preserves existing keys and distinguishes heading/body/code_lang.
+    let explain_json: serde_json::Value = serde_json::from_str(&run_hrr(
+        &data,
+        &[
+            "--json",
+            "search",
+            "CargoGuide single rust missingword",
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+            "--explain",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(
+        explain_json["query_terms"],
+        serde_json::json!(["cargoguide", "missingword", "rust", "single"])
+    );
+    assert!(explain_json["keyword_ms"].is_number());
+    assert_eq!(explain_json["search_label_weight"], 0.25);
+
+    let results = explain_json["results"]
+        .as_array()
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    let hit = &results[0];
+    assert_eq!(hit["score"], plain_json["results"][0]["score"]);
+    let explain = &hit["explain"];
+    assert_eq!(explain["keyword_context_indexed"], true);
+    assert_eq!(explain["has_search_label"], false);
+    assert_eq!(explain["absent_terms"], serde_json::json!(["missingword"]));
+
+    let score = hit["score"]
+        .as_f64()
+        .unwrap();
+    let term_sum = explain["term_score_sum"]
+        .as_f64()
+        .unwrap();
+    assert!((score - term_sum).abs() < 1e-5);
+
+    let matched = explain["matched_terms"]
+        .as_array()
+        .unwrap();
+    let find = |name| {
+        matched
+            .iter()
+            .find(|item| item["term"] == name)
+            .unwrap()
+    };
+    assert_eq!(find("cargoguide")["in_heading_context"], true);
+    assert_eq!(find("cargoguide")["in_body"], false);
+    assert_eq!(find("single")["in_body"], true);
+    assert_eq!(find("single")["in_heading_context"], false);
+    // Intact fenced code blocks keep the language tag inside the body itself.
+    assert_eq!(find("rust")["in_body"], true);
+    assert_eq!(find("rust")["in_code_language"], false);
+
+    // Text output shows matched sources, absent terms, analyzed terms, and timings.
+    let explain_text = run_hrr(
+        &data,
+        &[
+            "search",
+            "CargoGuide single missingword",
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+            "--explain",
+        ],
+    );
+    assert!(explain_text.contains("matched:"));
+    assert!(explain_text.contains("context"));
+    assert!(explain_text.contains("body"));
+    assert!(explain_text.contains("absent: missingword"));
+    assert!(explain_text.contains("Analyzed query terms: cargoguide, missingword, single"));
+    assert!(explain_text.contains("Timings\n  keyword_ms:"));
+
+    // --no-keyword-context reports keyword_context_indexed: false and omits heading match.
+    run_hrr(
+        &body_only_data,
+        &[
+            "--json",
+            "ingest",
+            docs.to_str()
+                .unwrap(),
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+            "--no-keyword-context",
+        ],
+    );
+    let body_only_json: serde_json::Value = serde_json::from_str(&run_hrr(
+        &body_only_data,
+        &[
+            "--json",
+            "search",
+            "CargoGuide single",
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+            "--explain",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(
+        body_only_json["results"][0]["explain"]["keyword_context_indexed"],
+        false
+    );
+    assert_eq!(
+        body_only_json["results"][0]["explain"]["absent_terms"],
+        serde_json::json!(["cargoguide"])
+    );
+
+    // --context-labels shows boosted search_label_score alongside index_text_score.
+    let single_doc = fixture.join("labeled-docs");
+    fs::create_dir_all(&single_doc).unwrap();
+    let passage = "Original passage.";
+    fs::write(single_doc.join("passage.txt"), passage).unwrap();
+    fs::write(
+        &labels,
+        serde_json::json!({
+            "source_id": "book",
+            "relative_path": "passage.txt",
+            "start_byte": 0,
+            "end_byte": passage.len(),
+            "content_hash": blake3::hash(passage.as_bytes()).to_hex().to_string(),
+            "heading": "passage.txt",
+            "label": "labelonlytoken Original",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    run_hrr(
+        &label_data,
+        &[
+            "--json",
+            "ingest",
+            single_doc
+                .to_str()
+                .unwrap(),
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+            "--context-labels",
+            labels
+                .to_str()
+                .unwrap(),
+        ],
+    );
+    let labeled_json: serde_json::Value = serde_json::from_str(&run_hrr(
+        &label_data,
+        &[
+            "--json",
+            "search",
+            "Original labelonlytoken",
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+            "--explain",
+        ],
+    ))
+    .unwrap();
+    let labeled_explain = &labeled_json["results"][0]["explain"];
+    assert_eq!(labeled_explain["has_search_label"], true);
+    let labeled_terms = labeled_explain["matched_terms"]
+        .as_array()
+        .unwrap();
+    let label_term = labeled_terms
+        .iter()
+        .find(|item| item["term"] == "labelonlytoken")
+        .unwrap();
+    assert_eq!(label_term["index_text_score"], 0.0);
+    assert!(
+        label_term["search_label_score"]
+            .as_f64()
+            .unwrap()
+            > 0.0
+    );
+    let combined_term = labeled_terms
+        .iter()
+        .find(|item| item["term"] == "original")
+        .unwrap();
+    let body_score = combined_term["index_text_score"]
+        .as_f64()
+        .unwrap();
+    let label_score = combined_term["search_label_score"]
+        .as_f64()
+        .unwrap();
+    let combined_score = combined_term["contribution"]
+        .as_f64()
+        .unwrap();
+    assert!(body_score > 0.0);
+    assert!(label_score > 0.0);
+    assert!((combined_score - (body_score + label_score)).abs() < 1e-6);
+    let labeled_score = labeled_json["results"][0]["score"]
+        .as_f64()
+        .unwrap();
+    let labeled_sum = labeled_explain["term_score_sum"]
+        .as_f64()
+        .unwrap();
+    assert!((labeled_score - labeled_sum).abs() < 1e-5);
+
+    let labeled_text = run_hrr(
+        &label_data,
+        &[
+            "search",
+            "Original labelonlytoken",
+            "--tenant",
+            "ws",
+            "--source",
+            "book",
+            "--explain",
+        ],
+    );
+    assert!(labeled_text.contains("label only"));
+
+    // Scoped no-match still reports analyzed terms after Timings.
+    let no_match_text = run_hrr(
+        &data,
+        &[
+            "search",
+            "CargoGuide",
+            "--tenant",
+            "other-tenant",
+            "--explain",
+        ],
+    );
+    assert!(no_match_text.starts_with("No matches.\n\nTimings\n"));
+    assert!(no_match_text.contains("Analyzed query terms: cargoguide"));
 
     fs::remove_dir_all(fixture).unwrap();
 }

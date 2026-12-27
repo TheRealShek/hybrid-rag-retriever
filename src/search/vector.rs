@@ -4,7 +4,7 @@ mod build;
 pub(super) mod embedding;
 
 #[cfg(feature = "embeddings")]
-pub use build::{VectorBuildError, VectorCorpusError};
+pub use build::{VectorBuildError, VectorCorpusError, VectorPassageDetail};
 #[cfg(feature = "embeddings")]
 pub use embedding::{BgePassageEncoder, EmbeddingDevice, EmbeddingError};
 
