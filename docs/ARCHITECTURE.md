@@ -73,7 +73,7 @@ flowchart LR
     Ingest --> IMods["discovery.rs / files.rs / parsing.rs / chunking.rs / context.rs"]
     IMods --> Scaff["parsing/scaffolding.rs"]
     Corpus --> CRead["corpus/read.rs"]
-    Search --> KW["keyword.rs + bm25.rs"]
+    Search --> KW["keyword.rs + bm25.rs + decompose.rs"]
     Search --> Vec["vector.rs + build.rs * + embedding.rs *"]
     Search --> Fusion["fusion.rs + hybrid.rs * + reranker.rs * + packing.rs *"]
     Eval --> EMods["vector.rs * + hybrid.rs *"]
@@ -86,7 +86,7 @@ flowchart LR
 | Binary & CLI | Argument parsing, exit codes, plain-text / JSON formatting | [src/main.rs](../src/main.rs), [src/cli.rs](../src/cli.rs), [src/cli/args.rs](../src/cli/args.rs), [src/cli/output.rs](../src/cli/output.rs), [src/cli/vector.rs](../src/cli/vector.rs), [src/cli/hybrid.rs](../src/cli/hybrid.rs) |
 | Ingestion | Source scanning, file integrity checks, structure parsing, scaffolding detection, token-bounded chunking and cached labels | [src/ingest.rs](../src/ingest.rs), [src/ingest/discovery.rs](../src/ingest/discovery.rs), [src/ingest/files.rs](../src/ingest/files.rs), [src/ingest/parsing.rs](../src/ingest/parsing.rs), [src/ingest/parsing/scaffolding.rs](../src/ingest/parsing/scaffolding.rs), [src/ingest/chunking.rs](../src/ingest/chunking.rs), [src/ingest/context.rs](../src/ingest/context.rs) |
 | Corpus store | SQLite schema, `corpus_settings` binding, BLAKE3 fingerprinting, occurrence text lookup | [src/corpus.rs](../src/corpus.rs), [src/corpus/read.rs](../src/corpus/read.rs) |
-| Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, weighted RRF + optional min-max convex fusion, Nemotron reranking, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/reranker.rs](../src/search/reranker.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
+| Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, weighted RRF + optional min-max convex fusion, Nemotron reranking, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/keyword/decompose.rs](../src/search/keyword/decompose.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/reranker.rs](../src/search/reranker.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
 | Evaluation | Question loading/validation, Recall@5, Hit@5, MRR, nDCG@5, raw vs. packed hybrid comparison | [src/eval.rs](../src/eval.rs), [src/eval/vector.rs](../src/eval/vector.rs), [src/eval/hybrid.rs](../src/eval/hybrid.rs) |
 
 ## 3. Data and freshness model
@@ -162,6 +162,8 @@ flowchart LR
     Open --> Filter["Apply mandatory tenant + optional source filter"]
     Filter --> Rank["Score BM25 (passage + 0.25 × label)"]
 ```
+
+In [standalone BM25](SPEC.md#ranking-defaults), generic English function words use a query-time weight multiplier of `0.3` when at least one content term is present (leaving pure function-word and quoted single-token literal queries at `1.0`). Clearly separable multi-intent queries are automatically split by `src/search/keyword/decompose.rs` (up to 4 subqueries, preserving shared topic/context and bailing out on comparisons, lists, quotes/code, and orphan pronouns) and merged with xQuAD-inspired greedy selection (`lambda = 0.7`, `gamma = 0.8`) anchored on the original query. Each list is max-normalized independently and filtered by the same tenant and source scope. Hybrid retrieval continues to call unweighted single-query BM25 (`KeywordSearchOptions::baseline()`).
 
 For standalone BM25, `--explain` opens a pinned (`ReloadPolicy::Manual`) snapshot (rebuilding if missing or stale), ranks and scores each analyzed term against the returned documents with the same Tantivy `Searcher`, and verifies the pinned fingerprint inside the read-only SQLite transaction that loads passage text and indexing metadata. Concurrent corpus changes fail clearly with a stale-snapshot error. Headings and body share a field, so a term appearing in both still has one passage score. The label contribution already includes its weight.
 
