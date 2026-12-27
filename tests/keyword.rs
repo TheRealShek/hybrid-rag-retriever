@@ -296,19 +296,18 @@ fn body_only_keyword_context_omits_headings_and_rejects_mixed_dir() {
             .collect()
     };
     assert!(prefixes.len() >= 2);
-    assert_eq!(prefixes[0], "");
+    assert_eq!(prefixes[0], "SmartPointersTitle");
     assert_eq!(prefixes[1], "SmartPointersTitle");
 
-    // Excluded from BM25 `heading_context` field: only chunk 1 (which literally contains
-    // `# SmartPointersTitle` in its body) matches the heading term.
+    // With max_tokens=64 and full context_prefix preserved, `# SmartPointersTitle` stays
+    // in `context_prefix` only (for vectors) and is excluded from BM25 under --no-keyword-context.
     KeywordIndex::build_from_sqlite(&data_dir).unwrap();
     let index = KeywordIndex::open(&data_dir).unwrap();
-    assert_eq!(
+    assert!(
         index
             .search("SmartPointersTitle", "ws", None, 5)
             .unwrap()
-            .len(),
-        1
+            .is_empty()
     );
     assert_eq!(
         index

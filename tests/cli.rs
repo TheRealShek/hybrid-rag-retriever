@@ -911,9 +911,9 @@ fn bm25_explain_reports_real_term_contributions_and_preserves_plain_output() {
             .find(|item| item["term"] == name)
             .unwrap()
     };
-    // Chunk 1 includes the literal `# CargoGuide` heading in its body range and omits
-    // it from `heading_context` to avoid double-scoring.
-    assert_eq!(find("cargoguide")["in_heading_context"], false);
+    // Chunk 1 includes the literal `# CargoGuide` heading in its body range AND keeps
+    // the full `heading_path` in `heading_context` so chunk 1 is not starved in BM25 v3.
+    assert_eq!(find("cargoguide")["in_heading_context"], true);
     assert_eq!(find("cargoguide")["in_body"], true);
     assert_eq!(find("single")["in_body"], true);
     assert_eq!(find("single")["in_heading_context"], false);
@@ -935,6 +935,7 @@ fn bm25_explain_reports_real_term_contributions_and_preserves_plain_output() {
         ],
     );
     assert!(explain_text.contains("matched:"));
+    assert!(explain_text.contains("context"));
     assert!(explain_text.contains("body"));
     assert!(explain_text.contains("absent: missingword"));
     assert!(explain_text.contains("Analyzed query terms: cargoguide, missingword, single"));

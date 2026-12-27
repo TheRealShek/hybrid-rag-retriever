@@ -136,19 +136,19 @@ The parser keeps introductory prose, headings, and following code examples as se
 
 Default settings: `512` max tokens (`CHUNKER_VERSION = 4`, including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
 
-With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the deduplicated heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
+With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
 
 ```mermaid
 flowchart LR
     Doc["Original Markdown / text"] --> Parse["Parser: title, headings, block ranges, scaffolding"]
     Parse --> Filter["Pre-plan filter: drop/trim HTML scaffolding"]
-    Filter --> Plan["Section planner: cache prefixes, bundle intro + code + short outro, include local heading in chunk 1"]
+    Filter --> Plan["Section planner: cache prefixes, bundle intro + code, include local heading in chunk 1"]
     Plan --> Split{"Oversized block?"}
     Split -->|No| Batch["Single encode_batch check + overflow repair"]
     Split -->|Yes| Bal["Balanced split (ceil(tokens / usable_budget)): sentences or blank-lines/lines/UTF-8 tokens"]
     Bal --> Batch
     Batch --> Cite["Citation: revision, full heading path, contiguous range"]
-    Batch --> Input["Dedup context prefix (chunk 1 omits local heading) + optional label + passage"]
+    Batch --> Input["Full context prefix + optional label + passage"]
 ```
 
 ### 4.3 Keyword search (Phase 2)

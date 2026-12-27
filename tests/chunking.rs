@@ -98,15 +98,16 @@ fn title_is_deduplicated_while_preserving_the_nearest_heading() {
         .unwrap();
 
     assert_eq!(chunks.len(), 1);
-    // Chunk 1 includes the literal `### Rust` heading in its body range, so
-    // `context_prefix` keeps ancestor headings only to avoid double-scoring.
+    // Chunk 1 includes the literal `### Rust` heading in its body range and keeps the
+    // full `heading_path` in `context_prefix` (with title deduplicated) so BM25 v3's
+    // boosted `heading_context` field does not starve chunk 1 behind chunks 2+.
     assert!(
         source[chunks[0]
             .range
             .clone()]
         .starts_with("### Rust")
     );
-    assert_eq!(chunks[0].context_prefix, "Rust > Ownership");
+    assert_eq!(chunks[0].context_prefix, "Ownership > Rust");
     let citation_path: Vec<&str> = chunks[0]
         .heading_path
         .iter()
@@ -129,17 +130,7 @@ fn title_is_deduplicated_while_preserving_the_nearest_heading() {
             .clone()]
         .starts_with("### Rust")
     );
-    assert!(
-        tight_chunks[0]
-            .context_prefix
-            .starts_with("middle")
-    );
-    assert!(
-        default_chunker(256)
-            .count_tokens(&tight_chunks[0].context_prefix, false)
-            .unwrap()
-            <= 256 / 4
-    );
+    assert_eq!(tight_chunks[0].context_prefix, "Rust");
 }
 
 #[test]
@@ -987,7 +978,8 @@ fn section_heading_deduplication_applies_only_to_first_chunk_and_omits_matching_
             .clone()]
         .starts_with("## Borrowing")
     );
-    assert_eq!(chunks[0].context_prefix, "Guide");
+    // Chunk 1 keeps the full `heading_path` in `context_prefix` alongside chunks 2+.
+    assert_eq!(chunks[0].context_prefix, "Guide > Borrowing");
     assert_eq!(chunks[1].context_prefix, "Guide > Borrowing");
     let first_path: Vec<&str> = chunks[0]
         .heading_path
@@ -1010,7 +1002,7 @@ fn section_heading_deduplication_applies_only_to_first_chunk_and_omits_matching_
             .clone()]
         .starts_with("# Ownership")
     );
-    assert_eq!(h1_chunks[0].context_prefix, "");
+    assert_eq!(h1_chunks[0].context_prefix, "Ownership");
 }
 
 #[test]
@@ -1071,7 +1063,7 @@ Short note explaining the second example.
         .range
         .clone()];
     assert!(second_text.contains("Intro for second example:"));
-    assert!(second_text.contains("Short note explaining the second example."));
+    assert!(!second_text.contains("Short note explaining the second example."));
 }
 
 #[test]

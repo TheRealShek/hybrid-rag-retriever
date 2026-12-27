@@ -288,6 +288,9 @@ impl Chunker {
         let mut prefix_cache: HashMap<Vec<Arc<str>>, String> = HashMap::new();
         let mut drafts: Vec<ChunkDraft> = Vec::new();
 
+        // Keep full `heading_context` on chunk 1 (even when local heading bytes are
+        // included in the body) so chunk 1 is never starved behind chunks 2+ in BM25 v3's
+        // boosted `heading_context` field.
         for section in sections {
             let full_prefix = cached_context_prefix(
                 self,
@@ -295,14 +298,10 @@ impl Chunker {
                 &document.title,
                 &section.heading_path,
             )?;
-            let dedup_prefix = match &section.local_heading {
-                Some(heading) => Some(self.build_dedup_context_prefix(
-                    &document.title,
-                    &heading.ancestors,
-                    &heading.text,
-                )?),
-                None => None,
-            };
+            let dedup_prefix = section
+                .local_heading
+                .as_ref()
+                .map(|_| full_prefix.clone());
             self.plan_section(
                 source,
                 &section,
@@ -990,23 +989,6 @@ impl Chunker {
                 }
             }
         }
-    }
-
-    /// Build a deduplicated context prefix for chunk 1 when its body range includes the
-    /// literal local heading bytes. Keeps ancestor headings only and drops the document
-    /// title when it equals the local heading (e.g. H1).
-    fn build_dedup_context_prefix(
-        &self,
-        title: &str,
-        ancestors: &[Arc<str>],
-        local_heading: &str,
-    ) -> Result<String, ChunkError> {
-        let effective_title = if title.trim() == local_heading.trim() {
-            ""
-        } else {
-            title
-        };
-        self.build_context_prefix(effective_title, ancestors)
     }
 
     /// Build the `Title > H2 > H3` prefix capped at 25% of `max_tokens`.
@@ -2081,8 +2063,6 @@ impl Chunker {
 
 struct LocalHeading {
     range: Range<usize>,
-    ancestors: Vec<Arc<str>>,
-    text: Arc<str>,
 }
 
 enum SectionItemKind {
@@ -2189,12 +2169,8 @@ fn collect_sections(
                     title: document
                         .title
                         .clone(),
-                    local_heading: (!heading_range.is_empty()).then(|| LocalHeading {
+                    local_heading: (!heading_range.is_empty()).then_some(LocalHeading {
                         range: heading_range,
-                        ancestors: block
-                            .heading_path
-                            .clone(),
-                        text: Arc::clone(text),
                     }),
                     heading_path,
                     items: Vec::new(),
@@ -2405,32 +2381,21 @@ fn plan_code_bundles(
         }
         let code_tokens = units[code_index].est_tokens;
         let mut start = code_index;
-        let mut used_tokens = code_tokens;
 
         // Reserve immediately preceding intro paragraph if unclaimed and fitting.
         if code_index > claimed_end {
             let prev = code_index - 1;
             if matches!(units[prev].kind, UnitKind::Paragraph)
-                && used_tokens + units[prev].est_tokens <= usable_budget
+                && code_tokens + units[prev].est_tokens <= usable_budget
             {
                 start = prev;
-                used_tokens += units[prev].est_tokens;
             }
         }
 
-        let mut end = code_index + 1;
-        // Attach a short following prose explanation if space remains and it is not
-        // needed as the intro for the next fitting code block.
-        if end < units.len() && !matches!(units[end].kind, UnitKind::Code { .. }) {
-            let next_is_reserved_intro = end + 1 < units.len() && is_fitting_code(end + 1);
-            let outro_tokens = units[end].est_tokens;
-            let short_outro = outro_tokens <= usable_budget / 2;
-            if !next_is_reserved_intro && short_outro && used_tokens + outro_tokens <= usable_budget
-            {
-                end += 1;
-            }
-        }
-
+        // Bundle only the immediately preceding intro paragraph with each fitting code
+        // block. Attaching a following `outro` paragraph hurt dev Recall@5 (-2.69 pp) and
+        // nDCG@5 (-0.47 pp) in ablation by displacing following prose and lengthening chunks.
+        let end = code_index + 1;
         bundles.push(start..end);
         claimed_end = end;
     }

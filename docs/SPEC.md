@@ -62,8 +62,8 @@ Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.fr
 Section planning runs per heading/rule-delimited section after filtering parser-confirmed HTML scaffolding spans (edge-trimmed from contiguous citation ranges and excluded from index text assembly and token budgeting):
 
 - Context prefixes are cached per `heading_path` and capped at 25% of `max_tokens`.
-- Fitting code blocks are bundled with their immediately preceding intro paragraph and an optional short following explanation (without stealing the next fitting code block's intro), including inside oversized lists and blockquotes.
-- When possible, chunk 1 includes the literal local heading bytes inside its body range and deduplicates that local heading from `context_prefix` (keeping ancestor headings only, and omitting the document title when it matches the local H1) so neither BM25 `v3` `heading_context` nor vector prefixes double-score the heading. Subsequent chunks receive the full heading path.
+- Fitting code blocks are bundled with their immediately preceding intro paragraph (including inside oversized lists and blockquotes). Trailing `outro` bundling is disabled because ablation showed it hurt `dev` Recall@5 (`-2.69 pp`) and nDCG@5 (`-0.47 pp`).
+- When possible, chunk 1 includes the literal local heading bytes inside its body range while keeping the full `heading_path` in `context_prefix` (still deduplicating matching document title occurrences). Keeping the full `heading_context` on chunk 1 prevents BM25 `v3`'s boosted (`0.75`) `heading_context` field from starving chunk 1 behind chunks 2+ in the same section.
 - Oversized prose and code blocks split around balanced `ceil(tokens / usable_budget)` targets (sentence boundaries for prose; blank-line breaks, then line boundaries, then UTF-8-safe token offsets for code, keeping opening fences on fragment 1, `code_language` labels on continuations, and rebalancing closing-fence tails).
 - A single `encode_batch` pass verifies every assembled input (including context, language labels, and special tokens) and repairs any non-additive boundary-merge overflow so the `max_tokens` ceiling is never exceeded.
 
