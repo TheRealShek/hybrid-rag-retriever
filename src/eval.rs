@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::corpus::{self, corpus_fingerprint, open_for_read};
 use crate::search::{
-    IndexSnapshot, KeywordError, KeywordIndex, build_and_open_snapshot, open_snapshot,
+    IndexSnapshot, KeywordError, KeywordIndex, KeywordSearchOptions, build_and_open_snapshot,
+    open_snapshot,
 };
 
 /// Errors produced when loading evaluation configs/questions or running evaluation.
@@ -65,6 +66,18 @@ pub struct EvalConfig {
     pub modes: Vec<String>,
     #[serde(default = "default_split")]
     pub split: String,
+    #[serde(default)]
+    pub bm25_function_word_weight: Option<f32>,
+    #[serde(default)]
+    pub bm25_preserve_negations: Option<bool>,
+    #[serde(default)]
+    pub bm25_heading_weight: Option<f32>,
+    #[serde(default)]
+    pub bm25_multi_intent_split: Option<bool>,
+    #[serde(default)]
+    pub bm25_xquad_lambda: Option<f32>,
+    #[serde(default)]
+    pub bm25_xquad_gamma: Option<f32>,
 }
 
 fn default_data_dir() -> PathBuf {
@@ -99,6 +112,31 @@ impl EvalConfig {
         let config: Self = toml::from_str(&content)?;
         config.validate()?;
         Ok(config)
+    }
+
+    /// Return the resolved standalone BM25 options, defaulting to
+    /// [`KeywordSearchOptions::default`] for omitted fields.
+    pub fn bm25_options(&self) -> KeywordSearchOptions {
+        let mut options = KeywordSearchOptions::default();
+        if let Some(weight) = self.bm25_function_word_weight {
+            options.function_word_weight = weight;
+        }
+        if let Some(preserve) = self.bm25_preserve_negations {
+            options.preserve_negations = preserve;
+        }
+        if let Some(heading_weight) = self.bm25_heading_weight {
+            options.heading_weight = heading_weight;
+        }
+        if let Some(split) = self.bm25_multi_intent_split {
+            options.multi_intent_split = split;
+        }
+        if let Some(lambda) = self.bm25_xquad_lambda {
+            options.xquad_lambda = lambda;
+        }
+        if let Some(gamma) = self.bm25_xquad_gamma {
+            options.xquad_gamma = gamma;
+        }
+        options
     }
 
     fn validate(&self) -> Result<(), EvalError> {
@@ -140,6 +178,41 @@ impl EvalConfig {
                 "split must be dev, held_out, or all (got {:?})",
                 self.split
             )));
+        }
+        if let Some(weight) = self.bm25_heading_weight
+            && (!weight.is_finite() || weight < 0.0)
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_heading_weight must be a finite nonnegative number".into(),
+            ));
+        }
+        if let Some(weight) = self.bm25_function_word_weight
+            && (!weight.is_finite() || !(0.0..=1.0).contains(&weight))
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_function_word_weight must be a finite number in 0.0..=1.0".into(),
+            ));
+        }
+        if let Some(weight) = self.bm25_heading_weight
+            && (!weight.is_finite() || weight < 0.0)
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_heading_weight must be a finite nonnegative number".into(),
+            ));
+        }
+        if let Some(lambda) = self.bm25_xquad_lambda
+            && (!lambda.is_finite() || !(0.0..=1.0).contains(&lambda))
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_xquad_lambda must be a finite number in 0.0..=1.0".into(),
+            ));
+        }
+        if let Some(gamma) = self.bm25_xquad_gamma
+            && (!gamma.is_finite() || !(0.0..=1.0).contains(&gamma))
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_xquad_gamma must be a finite number in 0.0..=1.0".into(),
+            ));
         }
 
         Ok(())
@@ -681,7 +754,14 @@ fn score_with_citations_and_docs(
     let top_k_ranges = covered_ranges(top_k, alternate_citations, &question.tenant, evidence_docs);
     let covered_spans = eligible
         .iter()
-        .filter(|span| is_span_covered(span, &top_k_ranges))
+        .filter(|span| {
+            let doc = lookup_doc(
+                evidence_docs,
+                &question.tenant,
+                &(&span.source, &span.path, &span.revision),
+            );
+            is_span_covered_in_doc(span, &top_k_ranges, doc)
+        })
         .count();
     let recall_at_k = if eligible.is_empty() {
         0.0
@@ -848,7 +928,14 @@ fn compute_completion_mrr(
 
         if eligible
             .iter()
-            .any(|span| is_span_covered(span, &accumulated))
+            .any(|span| {
+                let doc = lookup_doc(
+                    evidence_docs,
+                    tenant,
+                    &(&span.source, &span.path, &span.revision),
+                );
+                is_span_covered_in_doc(span, &accumulated, doc)
+            })
         {
             return 1.0 / (index as f64 + 1.0);
         }
@@ -878,7 +965,34 @@ fn merge_intervals(ranges: &mut Vec<(usize, usize)>, doc: Option<&str>) {
     ranges.truncate(write + 1);
 }
 
-fn is_span_covered(span: &EvidenceSpan, merged: &RangeMap<'_>) -> bool {
+fn is_invisible_gap(doc: Option<&str>, path: &str, start: usize, end: usize) -> bool {
+    if is_whitespace_gap(doc, start, end) {
+        return true;
+    }
+    let Some(text) = doc else {
+        return false;
+    };
+    if start >= end
+        || end > text.len()
+        || !text.is_char_boundary(start)
+        || !text.is_char_boundary(end)
+        || !text[start..end].contains('<')
+        || !path
+            .to_ascii_lowercase()
+            .ends_with(".md")
+    {
+        return false;
+    }
+    let filename = std::path::Path::new(path)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or(path);
+    let parsed =
+        crate::ingest::parse_document(text, filename, crate::ingest::DocumentFormat::Markdown);
+    crate::ingest::is_covered_by_spans(text, &(start..end), &parsed.html_scaffolding_spans)
+}
+
+fn is_span_covered_in_doc(span: &EvidenceSpan, merged: &RangeMap<'_>, doc: Option<&str>) -> bool {
     let key = (
         span.source
             .as_str(),
@@ -892,7 +1006,14 @@ fn is_span_covered(span: &EvidenceSpan, merged: &RangeMap<'_>) -> bool {
     };
     intervals
         .iter()
-        .any(|&(start, end)| start <= span.start_byte && span.end_byte <= end)
+        .any(|&(start, end)| {
+            let covers_start = start <= span.start_byte
+                || (start < span.end_byte
+                    && is_invisible_gap(doc, &span.path, span.start_byte, start));
+            let covers_end = end >= span.end_byte
+                || (end > span.start_byte && is_invisible_gap(doc, &span.path, end, span.end_byte));
+            start < span.end_byte && end > span.start_byte && covers_start && covers_end
+        })
 }
 
 fn chunk_grade(hit: &RankedSpan, evidence: &[&EvidenceSpan]) -> u8 {
@@ -1223,6 +1344,7 @@ fn evaluate_bm25_questions(
     dataset: &EvalDataset,
     config: &EvalConfig,
 ) -> Result<Vec<QuestionMetrics>, EvalError> {
+    let bm25_options = config.bm25_options();
     evaluate_questions(dataset, config.result_limit, |question| {
         let source_refs: Option<Vec<&str>> = question
             .sources
@@ -1233,11 +1355,12 @@ fn evaluate_bm25_questions(
                     .collect()
             });
         let started = Instant::now();
-        let hits = index.search(
+        let hits = index.search_with_options(
             &question.question,
             &question.tenant,
             source_refs.as_deref(),
             config.candidate_limit,
+            &bm25_options,
         )?;
         let latency_ms = started
             .elapsed()

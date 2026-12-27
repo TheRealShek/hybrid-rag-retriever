@@ -73,7 +73,7 @@ flowchart LR
     Ingest --> IMods["discovery.rs / files.rs / parsing.rs / chunking.rs / context.rs"]
     IMods --> Scaff["parsing/scaffolding.rs"]
     Corpus --> CRead["corpus/read.rs"]
-    Search --> KW["keyword.rs + bm25.rs"]
+    Search --> KW["keyword.rs + bm25.rs + decompose.rs"]
     Search --> Vec["vector.rs + build.rs * + embedding.rs *"]
     Search --> Fusion["fusion.rs + hybrid.rs * + reranker.rs * + packing.rs *"]
     Eval --> EMods["vector.rs * + hybrid.rs *"]
@@ -86,7 +86,7 @@ flowchart LR
 | Binary & CLI | Argument parsing, exit codes, plain-text / JSON formatting | [src/main.rs](../src/main.rs), [src/cli.rs](../src/cli.rs), [src/cli/args.rs](../src/cli/args.rs), [src/cli/output.rs](../src/cli/output.rs), [src/cli/vector.rs](../src/cli/vector.rs), [src/cli/hybrid.rs](../src/cli/hybrid.rs) |
 | Ingestion | Source scanning, file integrity checks, structure parsing, scaffolding detection, token-bounded chunking and cached labels | [src/ingest.rs](../src/ingest.rs), [src/ingest/discovery.rs](../src/ingest/discovery.rs), [src/ingest/files.rs](../src/ingest/files.rs), [src/ingest/parsing.rs](../src/ingest/parsing.rs), [src/ingest/parsing/scaffolding.rs](../src/ingest/parsing/scaffolding.rs), [src/ingest/chunking.rs](../src/ingest/chunking.rs), [src/ingest/context.rs](../src/ingest/context.rs) |
 | Corpus store | SQLite schema, `corpus_settings` binding, BLAKE3 fingerprinting, occurrence text lookup | [src/corpus.rs](../src/corpus.rs), [src/corpus/read.rs](../src/corpus/read.rs) |
-| Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, weighted RRF + optional min-max convex fusion, Nemotron reranking, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/reranker.rs](../src/search/reranker.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
+| Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, weighted RRF + optional min-max convex fusion, Nemotron reranking, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/keyword/decompose.rs](../src/search/keyword/decompose.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/reranker.rs](../src/search/reranker.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
 | Evaluation | Question loading/validation, Recall@5, Hit@5, MRR, nDCG@5, raw vs. packed hybrid comparison | [src/eval.rs](../src/eval.rs), [src/eval/vector.rs](../src/eval/vector.rs), [src/eval/hybrid.rs](../src/eval/hybrid.rs) |
 
 ## 3. Data and freshness model
@@ -105,47 +105,50 @@ Each data directory binds one incompatible indexing configuration (via `corpus_s
 
 ### 4.1 Ingestion (Phase 1)
 
-Ingestion imports one `(tenant, source, root)` in a single SQLite transaction. It compares each file's BLAKE3 revision and the versioned chunking config hash before re-parsing, so unchanged runs skip chunking work. Per-file read, UTF-8, or chunking errors retain any prior revision. If a file changes mid-read or the source root moves, the transaction rolls back.
+Ingestion imports one `(tenant, source, root)` in a single `Immediate` SQLite transaction. One coordinator thread scans and sorts relative paths, reads bounded batches (flushing before crossing 64 files or 16 MiB; oversized single files run alone), and compares each file's BLAKE3 revision and versioned chunking config hash before dispatching any work, so unchanged documents skip parsing and tokenization entirely. Changed files run through a bounded worker pool (up to 8 threads sharing one immutable `tokenizers::Tokenizer` with sequential per-worker tokenization and no nested Rayon pools) that isolates per-file errors. The coordinator writes results in deterministic sorted path order, frees batch buffers before the next batch, verifies the source root still matches, commits SQLite, and rebuilds Tantivy `v3` once afterward. Chunking, context labels, Tantivy BM25 `v3`, and vector builds share one canonical scaffolding-stripped body path (`CachedDocScaffolding`). If a file changes mid-read or the source root moves, the transaction rolls back.
 
 ```mermaid
 flowchart TD
-    Scan["Scan source root (sorted .md/.txt, skip symlinks & .git)"] --> Tx["Begin SQLite transaction & bind canonical root"]
-    Tx --> Read["Read file & compare revision + config hash"]
+    Scan["Scan source root (sorted .md/.txt, skip symlinks & .git)"] --> Tx["Begin Immediate SQLite tx & bind canonical root"]
+    Tx --> Batch["Read bounded batch (64 files / 16 MiB)"]
+    Batch --> Check{"Revision + config hash unchanged?"}
 
-    Read -->|Unchanged| Skip["Count unchanged, skip chunking"]
-    Read -->|New or changed| Parse["Parse & chunk (pinned BGE tokenizer)"]
-    Read -->|File error| Retain["Report failure, keep prior revision"]
-    Read -->|Changed mid-read| Abort["Abort & roll back"]
+    Check -->|Yes| Skip["Count unchanged, skip parse/tokenize"]
+    Check -->|No| Pool["Bounded worker pool (shared Tokenizer): parse & section-plan"]
+    Batch -->|File error| Retain["Report failure, keep prior revision"]
+    Batch -->|Changed mid-read| Abort["Abort & roll back"]
 
-    Parse -->|Valid| Context["Apply cached search label if enabled"]
-    Context -->|Valid| Save["Upsert document & replace chunk rows"]
-    Context -->|Missing label or cannot fit| Abort
-    Parse -->|Error| Retain
+    Pool -->|Prepared chunks| Write["Coordinator writes in sorted path order"]
+    Pool -->|Per-file error| Retain
+    Pool -->|Missing/invalid label| Abort
 
-    Skip --> Verify["Verify root still matches"]
-    Save --> Verify
-    Retain --> Verify
-    Verify --> Commit["Commit SQLite transaction"]
+    Skip --> Next{"More batches?"}
+    Write --> Next
+    Retain --> Next
+    Next -->|Yes| Batch
+    Next -->|No| Verify["Verify root still matches & commit tx"]
+    Verify --> Index["Rebuild Tantivy v3 index once"]
 ```
 
 ### 4.2 Parsing and chunking
 
-The parser keeps introductory prose and its following code example as separate byte ranges so the chunker can keep them together when they fit. [scaffolding.rs](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding (complete comments, empty `id` anchors, bare `<dl>`, `</dl>`, `</Listing>` wrappers) so chunks containing only scaffolding are suppressed without altering original document bytes.
+The parser keeps introductory prose, headings, and following code examples as separate byte ranges. [scaffolding.rs](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding (complete comments, empty `id` anchors, bare `<dl>`, `</dl>`, `</Listing>` wrappers). Scaffolding is filtered *before* section planning, trimmed from chunk edges, and excluded from index text assembly and token budgeting while keeping contiguous original UTF-8 ranges for citations.
 
-Default settings: `512` max tokens (including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
+Default settings: `512` max tokens (`CHUNKER_VERSION = 5`, including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
 
 With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
 
 ```mermaid
 flowchart LR
     Doc["Original Markdown / text"] --> Parse["Parser: title, headings, block ranges, scaffolding"]
-    Parse --> Fit{"Fits token budget (default 512)?"}
-    Fit -->|Yes| Keep["Keep group together"]
-    Fit -->|No| Split["Split at block, sentence, code-line, or token boundary"]
-    Keep --> Chunk["Chunker: recount tokens & BLAKE3 hash inputs"]
-    Split --> Chunk
-    Chunk --> Cite["Citation: revision, full heading path, [start, end)"]
-    Chunk --> Input["Index components: optional label, heading context, original passage"]
+    Parse --> Filter["Pre-plan filter: drop/trim HTML scaffolding"]
+    Filter --> Plan["Section planner: cache prefixes, bundle intro + code, include local heading in chunk 1"]
+    Plan --> Split{"Oversized block?"}
+    Split -->|No| Batch["Sequential encode_batch_serial check + overflow repair"]
+    Split -->|Yes| Bal["Balanced split (ceil(tokens / usable_budget)): sentences or blank-lines/lines/UTF-8 tokens"]
+    Bal --> Batch
+    Batch --> Cite["Citation: revision, full heading path, contiguous range"]
+    Batch --> Input["Full context prefix + optional label + passage"]
 ```
 
 ### 4.3 Keyword search (Phase 2)
@@ -160,8 +163,12 @@ flowchart LR
     Check -->|Yes| Open["Open pinned ReloadPolicy::Manual reader"]
     Rebuild --> Open
     Open --> Filter["Apply mandatory tenant + optional source filter"]
-    Filter --> Rank["Score BM25 (passage + 0.25 × label)"]
+    Filter --> Rank["Score BM25 (body + 0.75 × heading_context + 0.25 × label)"]
 ```
+
+Standalone BM25 uses Tantivy index format `3:`, storing body (+ code language) in `index_text`, headings in a separate `heading_context` field (separate `avgdl` and `df`, default weight `0.75`), and optional context labels in `search_label` (default weight `0.25`). By default, all terms use weight `1.0` (`bm25_function_word_weight` remains opt-in for experiments). Clearly separable multi-intent queries are automatically split by `src/search/keyword/decompose.rs` (up to 4 subqueries, preserving shared topic/context and bailing out on comparisons, lists, quotes/code, and orphan pronouns) and merged with xQuAD-inspired greedy selection (`lambda = 0.7`, `gamma = 0.8`) anchored on the original query. Each list is max-normalized independently and filtered by the same tenant and source scope. Hybrid retrieval continues to call single-query BM25 (`KeywordSearchOptions::baseline()`, using the same `heading_context` field weight without splitting).
+
+For standalone BM25, `--explain` opens a pinned (`ReloadPolicy::Manual`) snapshot (rebuilding if missing or stale), ranks and scores each analyzed term against the returned documents with the same Tantivy `Searcher`, and verifies the pinned fingerprint inside the read-only SQLite transaction that loads passage text and indexing metadata. Concurrent corpus changes fail clearly with a stale-snapshot error. The `heading_context` and `search_label` contributions already include their weights.
 
 ### 4.4 Embeddings and vector search (Phase 3)
 
@@ -201,6 +208,8 @@ flowchart LR
     Top --> Res["Verify fingerprint & load original bytes"]
 ```
 
+For standalone vector search, `--explain` loads passage metadata alongside the text and reports how far each similarity falls below the best match. A small gap means the model scored two passages similarly. It says nothing about whether either contains the answer.
+
 ### 4.5 Hybrid ranking and packing (Phase 4)
 
 Hybrid search runs BM25 and exact vector search independently under the same scope, merges candidates by chunk occurrence ID using weighted RRF by default (`weight / (k + rank)`, default `k = 60`, weights `1.0`) or `--fusion minmax` (`alpha * norm(bm25) + (1 - alpha) * norm(vector)`, default `alpha = 0.5`), verifies both indexes against one corpus read, reranks the first 20 fused candidates with Nemotron (override with `--rerank-depth`), deduplicates identical passage text while retaining all citations, and packs whole passages into `--budget` (default `1024`, skipping any passage that does not fit).
@@ -239,6 +248,8 @@ flowchart LR
     Pack --> Metrics
     Metrics --> Out["Text / JSON report + latency & duplicate_slots"]
 ```
+
+The [isolated Cargo evaluation](SPEC.md#isolated-cargo-evaluation) and its [harder multi-fact tier](SPEC.md#harder-multi-fact-tier) build temporary indexes and read raw rankings from this same JSON report. Their Python runners score required facts (and merge arms in the hard tier) separately from the CLI’s span metrics.
 
 ## 5. Planned architecture (Phases 5–6)
 

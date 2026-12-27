@@ -24,12 +24,16 @@ pub use ingest::{
 pub use search::{
     BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, EmbeddingDevice, EmbeddingError, HybridError,
     HybridPassage, HybridSearch, MAX_CONTEXT_BUDGET, Nemotron, PackedContext, PackedPassage,
-    PackingError, VectorBuildError, VectorCorpusError, search_hybrid,
+    PackingError, VectorBuildError, VectorCorpusError, VectorPassageDetail, search_hybrid,
 };
 pub use search::{
     Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_CANDIDATE_LIMIT,
-    DEFAULT_CONVEX_ALPHA, DEFAULT_RRF_K, FusedHit, Fusion, InvalidConvexAlpha,
-    InvalidRrfRankConstant, InvalidRrfWeights, KEYWORD_INDEX_DIR, KeywordDocument, KeywordError,
-    KeywordHit, KeywordIndex, MinMaxConvex, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, VectorDocument,
-    VectorError, VectorHit, VectorIndex, VectorOccurrence, WeightedRrf, tokenize_simple,
+    DEFAULT_CONVEX_ALPHA, DEFAULT_FUNCTION_WORD_WEIGHT, DEFAULT_HEADING_CONTEXT_WEIGHT,
+    DEFAULT_RRF_K, DEFAULT_XQUAD_GAMMA, DEFAULT_XQUAD_LAMBDA, ENGLISH_FUNCTION_WORDS, FusedHit,
+    Fusion, InvalidConvexAlpha, InvalidRrfRankConstant, InvalidRrfWeights, KEYWORD_INDEX_DIR,
+    KeywordDocument, KeywordError, KeywordHit, KeywordHitExplanation, KeywordIndex,
+    KeywordMergeHitExplanation, KeywordPassageContext, KeywordSearchExplanation,
+    KeywordSearchOptions, KeywordTermExplanation, MAX_SUBQUERIES, MergedHitScore, MinMaxConvex,
+    ReferenceBm25, SIMPLE_LOWER_TOKENIZER, VectorDocument, VectorError, VectorHit, VectorIndex,
+    VectorOccurrence, WeightedRrf, is_function_word, split_multi_intent_query, tokenize_simple,
 };

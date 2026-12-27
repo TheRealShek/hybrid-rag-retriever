@@ -3,7 +3,9 @@ mod read;
 #[cfg(feature = "embeddings")]
 pub(crate) use read::vector_fingerprint;
 pub use read::{ChunkLocation, CorpusReadError, load_chunk_texts};
-pub(crate) use read::{corpus_fingerprint, load_chunk_texts_from, open_for_read, visit_chunks};
+pub(crate) use read::{
+    corpus_fingerprint, load_chunk_details_from, load_chunk_texts_from, open_for_read, visit_chunks,
+};
 
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -460,6 +462,7 @@ mod tests {
             content_hash: [1u8; 32],
             keyword_input_hash: [2u8; 32],
             vector_input_hash: [3u8; 32],
+            has_scaffolding: false,
         };
         save_document_and_chunks(
             &mut transaction,
@@ -485,6 +488,7 @@ mod tests {
             content_hash: [4u8; 32],
             keyword_input_hash: [5u8; 32],
             vector_input_hash: [6u8; 32],
+            has_scaffolding: false,
         };
         let error = save_document_and_chunks(
             &mut transaction,

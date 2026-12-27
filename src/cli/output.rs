@@ -1,7 +1,11 @@
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::time::Duration;
 
-use hrr::{EvalReport, IngestReport, KeywordHit};
+use hrr::{
+    EvalReport, IngestReport, KeywordHit, KeywordPassageContext, KeywordSearchExplanation,
+    KeywordTermExplanation, tokenize_simple,
+};
 
 pub(super) fn write_eval_report(report: &EvalReport, json: bool) -> io::Result<()> {
     let mut output = io::stdout().lock();
@@ -161,9 +165,7 @@ fn write_eval_mode(
 pub(super) fn write_search_results(
     hits: &[KeywordHit],
     passages: &[String],
-    explain: bool,
     json: bool,
-    search_elapsed: Duration,
 ) -> io::Result<()> {
     let mut output = io::stdout().lock();
 
@@ -186,29 +188,14 @@ pub(super) fn write_search_results(
                 })
             })
             .collect();
-        let payload = if explain {
-            serde_json::json!({
-                "results": items,
-                "keyword_ms": search_elapsed.as_secs_f64() * 1000.0,
-            })
-        } else {
-            serde_json::json!({ "results": items })
-        };
+        let payload = serde_json::json!({ "results": items });
         serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
         writeln!(output)?;
         return output.flush();
     }
 
-    // Include timing even when there are no matches.
     if hits.is_empty() {
         writeln!(output, "No matches.")?;
-        if explain {
-            writeln!(
-                output,
-                "\nTimings\n  keyword_ms: {:.2}",
-                search_elapsed.as_secs_f64() * 1000.0
-            )?;
-        }
         return output.flush();
     }
 
@@ -228,24 +215,328 @@ pub(super) fn write_search_results(
             hit.end_byte,
             hit.score
         )?;
-        if explain {
-            writeln!(
-                output,
-                "    headings: {}\n    tokens: {}\n",
-                hit.heading_path_json, hit.token_count
-            )?;
-        }
         writeln!(output, "{passage}\n")?;
     }
 
-    if explain {
+    output.flush()
+}
+
+struct TermPresence {
+    body: HashSet<String>,
+    heading_context: HashSet<String>,
+    code_language: HashSet<String>,
+}
+
+impl TermPresence {
+    fn from_context(context: &KeywordPassageContext) -> Self {
+        Self {
+            body: tokenize_simple(&context.text)
+                .into_iter()
+                .collect(),
+            heading_context: tokenize_simple(&context.heading_context)
+                .into_iter()
+                .collect(),
+            code_language: context
+                .code_language
+                .as_deref()
+                .map(|language| {
+                    tokenize_simple(language)
+                        .into_iter()
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+}
+
+pub(super) fn write_explained_search_results(
+    explanation: &KeywordSearchExplanation,
+    keyword_context_indexed: bool,
+    contexts: &[KeywordPassageContext],
+    json: bool,
+    search_elapsed: Duration,
+) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    let keyword_ms = search_elapsed.as_secs_f64() * 1000.0;
+
+    if json {
+        let items: Vec<_> = explanation
+            .hits
+            .iter()
+            .zip(contexts)
+            .map(|(entry, context)| {
+                let hit = &entry.hit;
+                let presence = TermPresence::from_context(context);
+                let matched_terms: Vec<_> = entry
+                    .matched_terms
+                    .iter()
+                    .map(|term| {
+                        serde_json::json!({
+                            "term": term.term,
+                            "weight": term.weight,
+                            "contribution": term.contribution,
+                            "index_text_score": term.index_text_score,
+                            "heading_context_score": term.heading_context_score,
+                            "search_label_score": term.search_label_score,
+                            "in_body": term.index_text_score > 0.0 && presence.body.contains(&term.term),
+                            "in_heading_context": term.heading_context_score > 0.0
+                                || (term.index_text_score > 0.0 && presence.heading_context.contains(&term.term)),
+                            "in_code_language": term.index_text_score > 0.0 && presence.code_language.contains(&term.term),
+                        })
+                    })
+                    .collect();
+                let term_score_sum: f32 = entry
+                    .matched_terms
+                    .iter()
+                    .map(|term| term.contribution)
+                    .sum();
+                let merge_json = entry
+                    .merge
+                    .as_ref()
+                    .map(|merge| {
+                        serde_json::json!({
+                            "in_anchor": merge.in_anchor,
+                            "anchor_norm": merge.details.anchor_norm,
+                            "subquery_norms": merge.details.subquery_norms,
+                            "marginal_coverage": merge.details.marginal_coverage,
+                            "merged_score": merge.details.merged_score,
+                        })
+                    });
+                let mut explain_obj = serde_json::json!({
+                    "score_kind": explanation.score_kind,
+                    "matched_terms": matched_terms,
+                    "absent_terms": entry.absent_terms,
+                    "keyword_context_indexed": keyword_context_indexed,
+                    "has_search_label": context.has_search_label,
+                    "term_score_sum": term_score_sum,
+                });
+                if let Some(merge) = merge_json {
+                    explain_obj["merge"] = merge;
+                }
+                serde_json::json!({
+                    "source": hit.source_id,
+                    "path": hit.relative_path,
+                    "revision": blake3::Hash::from_bytes(hit.revision).to_hex().to_string(),
+                    "start_byte": hit.start_byte,
+                    "end_byte": hit.end_byte,
+                    "heading_path_json": hit.heading_path_json,
+                    "token_count": hit.token_count,
+                    "score": hit.score,
+                    "text": context.text,
+                    "explain": explain_obj,
+                })
+            })
+            .collect();
+        let mut payload = serde_json::json!({
+            "results": items,
+            "keyword_ms": keyword_ms,
+            "query_terms": explanation.analyzed_terms,
+            "term_weights": explanation.term_weights,
+            "function_word_weight": explanation.function_word_weight,
+            "score_kind": explanation.score_kind,
+            "subqueries": explanation.subqueries,
+            "heading_context_weight": explanation.heading_context_weight,
+            "search_label_weight": explanation.search_label_weight,
+        });
+        if let Some(lambda) = explanation.xquad_lambda {
+            payload["xquad_lambda"] = serde_json::json!(lambda);
+        }
+        if let Some(gamma) = explanation.xquad_gamma {
+            payload["xquad_gamma"] = serde_json::json!(gamma);
+        }
+        serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
+        writeln!(output)?;
+        return output.flush();
+    }
+
+    if explanation
+        .hits
+        .is_empty()
+    {
+        writeln!(output, "No matches.")?;
+        writeln!(output, "\nTimings\n  keyword_ms: {keyword_ms:.2}")?;
         writeln!(
             output,
-            "Timings\n  keyword_ms: {:.2}",
-            search_elapsed.as_secs_f64() * 1000.0
+            "Analyzed query terms: {}",
+            explanation
+                .analyzed_terms
+                .join(", ")
         )?;
+        return output.flush();
     }
+
+    for (index, (entry, context)) in explanation
+        .hits
+        .iter()
+        .zip(contexts)
+        .enumerate()
+    {
+        let hit = &entry.hit;
+        let presence = TermPresence::from_context(context);
+        let matched = entry
+            .matched_terms
+            .iter()
+            .map(|term| format_matched_term(term, &presence))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let absent = if entry
+            .absent_terms
+            .is_empty()
+        {
+            "(none)".to_owned()
+        } else {
+            entry
+                .absent_terms
+                .join(", ")
+        };
+
+        let score_label = if explanation.score_kind == "xquad_merged" {
+            "merged score"
+        } else {
+            "score"
+        };
+        writeln!(
+            output,
+            "[{}] {} / {} [{}..{}] ({score_label} {:.4})",
+            index + 1,
+            hit.source_id,
+            hit.relative_path,
+            hit.start_byte,
+            hit.end_byte,
+            hit.score
+        )?;
+        writeln!(output, "    headings: {}", hit.heading_path_json)?;
+        writeln!(output, "    tokens: {}", hit.token_count)?;
+        if !keyword_context_indexed {
+            writeln!(output, "    context_indexed: false")?;
+        }
+        if let Some(merge) = &entry.merge {
+            let sub_scores = merge
+                .details
+                .subquery_norms
+                .iter()
+                .map(|score| format!("{score:.3}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                output,
+                "    merge: anchor_norm={:.3} marginal={:.3} subqueries=[{sub_scores}] in_anchor={}",
+                merge
+                    .details
+                    .anchor_norm,
+                merge
+                    .details
+                    .marginal_coverage,
+                merge.in_anchor
+            )?;
+        }
+        if !matched.is_empty() {
+            writeln!(output, "    matched: {matched}")?;
+        }
+        writeln!(output, "    absent: {absent}\n")?;
+        writeln!(output, "{}\n", context.text)?;
+    }
+
+    if !explanation
+        .subqueries
+        .is_empty()
+    {
+        writeln!(
+            output,
+            "Scoring: {} (lambda={:.2}, gamma={:.2}, subqueries={})",
+            explanation.score_kind,
+            explanation
+                .xquad_lambda
+                .unwrap_or(0.0),
+            explanation
+                .xquad_gamma
+                .unwrap_or(0.0),
+            explanation
+                .subqueries
+                .len()
+        )?;
+        for (idx, subquery) in explanation
+            .subqueries
+            .iter()
+            .enumerate()
+        {
+            writeln!(output, "  [q{}] {subquery}", idx + 1)?;
+        }
+    }
+    writeln!(
+        output,
+        "Analyzed query terms: {}",
+        explanation
+            .analyzed_terms
+            .join(", ")
+    )?;
+    writeln!(output, "\nTimings\n  keyword_ms: {keyword_ms:.2}")?;
     output.flush()
+}
+
+fn format_matched_term(term: &KeywordTermExplanation, presence: &TermPresence) -> String {
+    let mut parts = Vec::with_capacity(2);
+    if term.index_text_score > 0.0 {
+        let mut sources = Vec::with_capacity(3);
+        if presence
+            .body
+            .contains(&term.term)
+        {
+            sources.push("body");
+        }
+        if presence
+            .heading_context
+            .contains(&term.term)
+        {
+            sources.push("context");
+        }
+        if presence
+            .code_language
+            .contains(&term.term)
+        {
+            sources.push("code_lang");
+        }
+        let source_label = if sources.is_empty() {
+            "index_text".to_owned()
+        } else {
+            sources.join("+")
+        };
+        if term.heading_context_score > 0.0 {
+            parts.push(format!("heading +{:.4}", term.heading_context_score));
+        }
+        if term.search_label_score > 0.0 {
+            parts.push(format!(
+                "index_text +{:.4} [{source_label}]",
+                term.index_text_score
+            ));
+        } else {
+            parts.push(source_label);
+        }
+    }
+    if term.heading_context_score > 0.0 {
+        parts.push(format!(
+            "heading_context +{:.4}",
+            term.heading_context_score
+        ));
+    }
+    if term.search_label_score > 0.0 {
+        if term.index_text_score > 0.0 {
+            parts.push(format!("label +{:.4}", term.search_label_score));
+        } else {
+            parts.push("label only".to_owned());
+        }
+    }
+
+    if term.weight != 1.0 {
+        parts.push(format!("weight {:.2}", term.weight));
+    }
+
+    format!(
+        "{} (+{:.4}; {})",
+        term.term,
+        term.contribution,
+        parts.join(", ")
+    )
 }
 
 pub(super) fn write_report(report: &IngestReport, json: bool) -> io::Result<()> {

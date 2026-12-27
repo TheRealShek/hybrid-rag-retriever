@@ -20,13 +20,19 @@ pub use hybrid::{
 #[cfg(feature = "embeddings")]
 pub(crate) use hybrid::{HybridRanking, load_context_tokenizer, rank_hybrid};
 pub use keyword::{
-    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, KEYWORD_INDEX_DIR, KeywordDocument,
-    KeywordError, KeywordHit, KeywordIndex, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, tokenize_simple,
+    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_FUNCTION_WORD_WEIGHT,
+    DEFAULT_HEADING_CONTEXT_WEIGHT, DEFAULT_XQUAD_GAMMA, DEFAULT_XQUAD_LAMBDA,
+    ENGLISH_FUNCTION_WORDS, KEYWORD_INDEX_DIR, KeywordDocument, KeywordError, KeywordHit,
+    KeywordHitExplanation, KeywordIndex, KeywordMergeHitExplanation, KeywordPassageContext,
+    KeywordSearchExplanation, KeywordSearchOptions, KeywordTermExplanation, MAX_SUBQUERIES,
+    MergedHitScore, ReferenceBm25, SIMPLE_LOWER_TOKENIZER, is_function_word,
+    split_multi_intent_query, tokenize_simple,
 };
 pub(crate) use keyword::{IndexSnapshot, build_and_open_snapshot, open_snapshot};
 #[cfg(feature = "embeddings")]
 pub use vector::{
     BgePassageEncoder, EmbeddingDevice, EmbeddingError, VectorBuildError, VectorCorpusError,
+    VectorPassageDetail,
 };
 pub use vector::{VectorDocument, VectorError, VectorHit, VectorIndex, VectorOccurrence};
 

@@ -6,7 +6,10 @@ use super::{
     BgePassageEncoder, EmbeddingError, VectorDocument, VectorError, VectorIndex, VectorOccurrence,
     WriteDocument,
 };
-use crate::{DEFAULT_TOKENIZER_BLAKE3, corpus, ingest::assemble_index_text};
+use crate::{
+    DEFAULT_TOKENIZER_BLAKE3, corpus,
+    ingest::{CachedDocScaffolding, assemble_index_text},
+};
 
 const BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
@@ -64,16 +67,19 @@ impl VectorIndex {
             let transaction = connection.transaction()?;
             let fingerprint = Self::fingerprint_corpus(&transaction)?;
             let mut batch = Vec::with_capacity(batch_size);
+            let mut scaffolding_cache = CachedDocScaffolding::default();
 
             corpus::visit_chunks(&transaction, |chunk| {
+                let location = chunk.location;
+                let canonical_body =
+                    scaffolding_cache.canonical_body(&location, chunk.original, chunk.text);
                 let text = assemble_index_text(
                     &chunk.context_prefix,
                     chunk
                         .code_language
                         .as_deref(),
-                    chunk.text,
+                    &canonical_body,
                 );
-                let location = chunk.location;
                 batch.push((
                     VectorOccurrence {
                         tenant_id: location
@@ -134,6 +140,16 @@ pub enum VectorCorpusError {
     Corpus(#[from] corpus::CorpusReadError),
 }
 
+/// Original passage text and corpus context metadata for one vector hit, loaded only for `--explain`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorPassageDetail {
+    pub text: String,
+    pub heading_path_json: String,
+    pub context_prefix: String,
+    pub code_language: Option<String>,
+    pub token_count: usize,
+}
+
 impl VectorIndex {
     /// Resolve vector hits against the same corpus version used to build this index.
     ///
@@ -164,6 +180,47 @@ impl VectorIndex {
         )?)
     }
 
+    /// Resolve vector hits together with stored heading/context metadata in a single
+    /// verified read transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the snapshot is stale or unbound, or a passage or its chunk
+    /// metadata cannot be read.
+    pub fn load_corpus_details(
+        &self,
+        data_dir: &Path,
+        hits: &[super::VectorHit<'_>],
+    ) -> Result<Vec<VectorPassageDetail>, VectorCorpusError> {
+        let mut connection =
+            corpus::open_for_read(data_dir).map_err(corpus::CorpusReadError::from)?;
+        let transaction = connection
+            .transaction()
+            .map_err(corpus::CorpusReadError::from)?;
+        let fingerprint =
+            Self::fingerprint_corpus(&transaction).map_err(corpus::CorpusReadError::from)?;
+        self.verify_fingerprint(&fingerprint)?;
+
+        let details = corpus::load_chunk_details_from(
+            &transaction,
+            hits.iter()
+                .map(|hit| {
+                    hit.occurrence
+                        .borrowed()
+                }),
+        )?;
+        Ok(details
+            .into_iter()
+            .map(|detail| VectorPassageDetail {
+                text: detail.text,
+                heading_path_json: detail.heading_path_json,
+                context_prefix: detail.context_prefix,
+                code_language: detail.code_language,
+                token_count: detail.token_count,
+            })
+            .collect())
+    }
+
     pub(crate) fn verify_fingerprint(&self, fingerprint: &str) -> Result<(), VectorCorpusError> {
         if self
             .snapshot_fingerprint
@@ -184,7 +241,7 @@ impl VectorIndex {
         let corpus = corpus::vector_fingerprint(connection)?;
         let mut hasher = blake3::Hasher::new();
         for part in [
-            "hrr-vector-v1",
+            "hrr-vector-v2",
             MODEL_BLAKE3,
             DEFAULT_TOKENIZER_BLAKE3,
             &corpus,

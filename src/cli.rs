@@ -126,6 +126,54 @@ pub(super) fn run_search(
 ) -> Result<ExitCode, CliExit> {
     validate_query(query)?;
 
+    // Omitted sources include every source in the tenant.
+    let source_refs: Vec<&str> = sources
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let scope = (!source_refs.is_empty()).then_some(source_refs.as_slice());
+
+    if explain {
+        let index = if let Some(snapshot) =
+            KeywordIndex::open_current_snapshot(data_dir).context("checking keyword index")?
+        {
+            snapshot
+        } else {
+            eprintln!("hrr: building keyword index from SQLite...");
+            KeywordIndex::build_snapshot(data_dir).context("building keyword index")?
+        };
+
+        // Time ranking separately from passage loading and output.
+        let search_start = Instant::now();
+        let explanation = index
+            .search_with_explain(query, tenant, scope, limit)
+            .map_err(|error| {
+                if matches!(error, KeywordError::InvalidInput(_)) {
+                    CliExit::invalid(error.into())
+                } else {
+                    CliExit::operational(error.into())
+                }
+            })?;
+        let search_elapsed = search_start.elapsed();
+        let hits: Vec<_> = explanation
+            .hits
+            .iter()
+            .map(|entry| &entry.hit)
+            .collect();
+        let (keyword_context_indexed, contexts) = index
+            .load_explain_context(data_dir, &hits)
+            .context("loading passages for explain")?;
+        output::write_explained_search_results(
+            &explanation,
+            keyword_context_indexed,
+            &contexts,
+            json,
+            search_elapsed,
+        )
+        .context("writing search results")?;
+        return Ok(ExitCode::SUCCESS);
+    }
+
     // Refresh the index on demand.
     let index = if KeywordIndex::is_up_to_date(data_dir).context("checking keyword index")? {
         KeywordIndex::open(data_dir).context("opening keyword index")?
@@ -134,15 +182,6 @@ pub(super) fn run_search(
         KeywordIndex::build_from_sqlite(data_dir).context("building keyword index")?
     };
 
-    // Omitted sources include every source in the tenant.
-    let source_refs: Vec<&str> = sources
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let scope = (!source_refs.is_empty()).then_some(source_refs.as_slice());
-
-    // Time ranking separately from passage loading and output.
-    let search_start = Instant::now();
     let hits = index
         .search(query, tenant, scope, limit)
         .map_err(|error| {
@@ -152,11 +191,9 @@ pub(super) fn run_search(
                 CliExit::operational(error.into())
             }
         })?;
-    let search_elapsed = search_start.elapsed();
 
     let passages = KeywordIndex::load_passages(data_dir, &hits).context("loading passages")?;
-    output::write_search_results(&hits, &passages, explain, json, search_elapsed)
-        .context("writing search results")?;
+    output::write_search_results(&hits, &passages, json).context("writing search results")?;
 
     Ok(ExitCode::SUCCESS)
 }

@@ -98,6 +98,15 @@ fn title_is_deduplicated_while_preserving_the_nearest_heading() {
         .unwrap();
 
     assert_eq!(chunks.len(), 1);
+    // Chunk 1 includes the literal `### Rust` heading in its body range and keeps the
+    // full `heading_path` in `context_prefix` (with title deduplicated) so BM25 v3's
+    // boosted `heading_context` field does not starve chunk 1 behind chunks 2+.
+    assert!(
+        source[chunks[0]
+            .range
+            .clone()]
+        .starts_with("### Rust")
+    );
     assert_eq!(chunks[0].context_prefix, "Ownership > Rust");
     let citation_path: Vec<&str> = chunks[0]
         .heading_path
@@ -115,6 +124,12 @@ fn title_is_deduplicated_while_preserving_the_nearest_heading() {
         )
         .unwrap();
     assert_eq!(tight_chunks.len(), 1);
+    assert!(
+        tight[tight_chunks[0]
+            .range
+            .clone()]
+        .starts_with("### Rust")
+    );
     assert_eq!(tight_chunks[0].context_prefix, "Rust");
 }
 
@@ -209,12 +224,13 @@ fn long_nearest_heading_is_trimmed_within_25_percent_on_valid_utf8() {
             < long_inner
                 .trim()
                 .len(),
-        "expected nearest heading itself to be trimmed"
+        "expected context prefix itself to be trimmed"
     );
     assert!(
-        chunk
-            .context_prefix
-            .starts_with("café")
+        source[chunk
+            .range
+            .clone()]
+        .contains("café")
     );
     assert_eq!(
         chunk
@@ -222,11 +238,11 @@ fn long_nearest_heading_is_trimmed_within_25_percent_on_valid_utf8() {
             .len(),
         2
     );
-    assert_eq!(
-        &source[chunk
+    assert!(
+        source[chunk
             .range
-            .clone()],
-        "Short passage."
+            .clone()]
+        .ends_with("Short passage.")
     );
 }
 
@@ -276,7 +292,7 @@ fn oversized_prose_code_tilde_fence_and_nested_code_preserve_labels() {
                 .unwrap(),
             chunk.token_count
         );
-        if original.starts_with("~~~rust") {
+        if original.contains("~~~rust") {
             saw_tilde_opening = true;
             assert!(
                 chunk
@@ -315,8 +331,10 @@ fn oversized_prose_code_tilde_fence_and_nested_code_preserve_labels() {
 #[test]
 fn changing_heading_refreshes_input_hashes_while_keeping_content_hash() {
     let chunker = default_chunker(DEFAULT_MAX_TOKENS);
-    let first = "# Ownership\n\n## Old Heading\n\nSame passage text.\n";
-    let second = "# Ownership\n\n## New Heading\n\nSame passage text.\n";
+    // Changing an ancestor heading keeps chunk 1's body range (which includes the local
+    // heading) byte-identical while refreshing both keyword and vector input hashes.
+    let first = "# Old Book\n\n## Section\n\nSame passage text.\n";
+    let second = "# New Book\n\n## Section\n\nSame passage text.\n";
 
     let first_chunks = chunker
         .chunk_document(
@@ -940,5 +958,572 @@ fn nbsp_before_dashes_in_blockquote_and_deep_fence_at_min_budget() {
     assert!(!tight_chunks.is_empty());
     for chunk in &tight_chunks {
         assert!(chunk.token_count <= 16);
+    }
+}
+
+#[test]
+fn section_heading_deduplication_applies_only_to_first_chunk_and_omits_matching_h1_title() {
+    let chunker = default_chunker(96);
+    let filler = "Ownership ensures memory safety without garbage collection. ".repeat(10);
+    let source = format!("# Guide\n\n## Borrowing\n\n{filler}\n\n{filler}\n");
+    let parsed = parse_document(&source, "guide.md", DocumentFormat::Markdown);
+    let chunks = chunker
+        .chunk_document(&source, &parsed)
+        .unwrap();
+
+    assert!(chunks.len() >= 2);
+    assert!(
+        source[chunks[0]
+            .range
+            .clone()]
+        .starts_with("## Borrowing")
+    );
+    // Chunk 1 keeps the full `heading_path` in `context_prefix` alongside chunks 2+.
+    assert_eq!(chunks[0].context_prefix, "Guide > Borrowing");
+    assert_eq!(chunks[1].context_prefix, "Guide > Borrowing");
+    let first_path: Vec<&str> = chunks[0]
+        .heading_path
+        .iter()
+        .map(AsRef::as_ref)
+        .collect();
+    assert_eq!(first_path, ["Guide", "Borrowing"]);
+
+    let h1_only = "# Ownership\n\nSimple intro paragraph.\n";
+    let h1_chunks = default_chunker(DEFAULT_MAX_TOKENS)
+        .chunk_document(
+            h1_only,
+            &parse_document(h1_only, "ownership.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(h1_chunks.len(), 1);
+    assert!(
+        h1_only[h1_chunks[0]
+            .range
+            .clone()]
+        .starts_with("# Ownership")
+    );
+    assert_eq!(h1_chunks[0].context_prefix, "Ownership");
+}
+
+#[test]
+fn code_bundle_keeps_intro_and_short_outro_without_stealing_next_code_intro() {
+    let source = "\
+# Examples
+
+Intro for first example:
+
+```rust
+let first = 1;
+```
+
+Intro for second example:
+
+```rust
+let second = 2;
+```
+
+Short note explaining the second example.
+";
+    let chunker = default_chunker(64);
+    let chunks = chunker
+        .chunk_document(
+            source,
+            &parse_document(source, "examples.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+
+    let first_bundle = chunks
+        .iter()
+        .find(|chunk| {
+            source[chunk
+                .range
+                .clone()]
+            .contains("let first = 1;")
+        })
+        .expect("missing first code chunk");
+    let first_text = &source[first_bundle
+        .range
+        .clone()];
+    assert!(first_text.contains("Intro for first example:"));
+    assert!(
+        !first_text.contains("Intro for second example:"),
+        "first code bundle must not steal the intro of the next code block"
+    );
+
+    let second_bundle = chunks
+        .iter()
+        .find(|chunk| {
+            source[chunk
+                .range
+                .clone()]
+            .contains("let second = 2;")
+        })
+        .expect("missing second code chunk");
+    let second_text = &source[second_bundle
+        .range
+        .clone()];
+    assert!(second_text.contains("Intro for second example:"));
+    // Tiny trailing remarks (< 36 tokens) merge into the preceding chunk to avoid orphans.
+    assert!(second_text.contains("Short note explaining the second example."));
+}
+
+#[test]
+fn scaffolding_between_intro_and_code_preserves_adjacency_and_stays_out_of_budget() {
+    let source = "\
+# Anchors
+
+Intro before hidden comment:
+
+<!-- invisible comment that should not break adjacency or waste tokens -->
+<a id=\"hidden-anchor\"></a>
+
+```rust
+let x = 42;
+```
+";
+    let chunker = default_chunker(64);
+    let parsed = parse_document(source, "anchors.md", DocumentFormat::Markdown);
+    let chunks = chunker
+        .chunk_document(source, &parsed)
+        .unwrap();
+
+    assert_eq!(chunks.len(), 1);
+    let text = &source[chunks[0]
+        .range
+        .clone()];
+    assert!(text.contains("Intro before hidden comment:"));
+    assert!(text.contains("let x = 42;"));
+    assert!(chunks[0].token_count <= 64);
+
+    // Ensure building a Tantivy v3 index over this document works cleanly and does not
+    // misclassify the heading context as a search label.
+    let fixture = temp_fixture("scaff-bm25");
+    let root = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("anchors.md"), source).unwrap();
+    hrr::ingest_with_chunker(&root, "t", "s", &data_dir, &chunker).unwrap();
+    let index = hrr::KeywordIndex::build_from_sqlite(&data_dir).unwrap();
+    let explain = index
+        .search_with_explain("Anchors hidden", "t", Some(&["s"]), 5)
+        .unwrap();
+    assert!(
+        !explain
+            .hits
+            .is_empty()
+    );
+    let invisible_hits = index
+        .search("invisible", "t", Some(&["s"]), 5)
+        .unwrap();
+    assert!(
+        invisible_hits.is_empty(),
+        "excluded HTML scaffolding comment must not be indexed in BM25"
+    );
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn balanced_prose_and_code_splits_avoid_tiny_tails_and_prefer_blank_lines() {
+    let sentences: String = (0..18)
+        .map(|index| {
+            format!(
+                "Sentence number {index} explains how Rust checks lifetimes across function boundaries. "
+            )
+        })
+        .collect();
+    let prose_doc = format!("# Lifetimes\n\n{sentences}\n");
+    let prose_chunker = default_chunker(160);
+    let prose_chunks = prose_chunker
+        .chunk_document(
+            &prose_doc,
+            &parse_document(&prose_doc, "lifetimes.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(prose_chunks.len() >= 2);
+    for chunk in &prose_chunks {
+        assert!(chunk.token_count <= 160);
+    }
+    let min_prose = prose_chunks
+        .iter()
+        .map(|chunk| chunk.token_count)
+        .min()
+        .unwrap();
+    let max_prose = prose_chunks
+        .iter()
+        .map(|chunk| chunk.token_count)
+        .max()
+        .unwrap();
+    assert!(
+        min_prose * 2 >= max_prose,
+        "expected balanced prose split, got min={min_prose} max={max_prose}"
+    );
+
+    let mut code = String::from("# Code\n\n```rust\n");
+    for block in 0..4 {
+        for line in 0..5 {
+            let _ = writeln!(code, "let value_{block}_{line} = compute({block}, {line});");
+        }
+        if block < 3 {
+            code.push('\n');
+        }
+    }
+    code.push_str("```\n");
+    let code_chunker = default_chunker(160);
+    let code_chunks = code_chunker
+        .chunk_document(
+            &code,
+            &parse_document(&code, "code.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(code_chunks.len(), 2);
+    assert!(code_chunks[0].token_count <= 160);
+    assert!(code_chunks[1].token_count <= 160);
+    assert_eq!(
+        code_chunks[1]
+            .code_language
+            .as_deref(),
+        Some("rust")
+    );
+    assert!(
+        code[code_chunks[1]
+            .range
+            .clone()]
+        .starts_with("let value_2_0"),
+        "expected code split to prefer blank-line boundary between blocks"
+    );
+}
+
+#[test]
+fn batched_parallel_ingest_is_deterministic_and_isolates_per_file_failures() {
+    let fixture = temp_fixture("batched-ingest");
+    let root = fixture.join("docs");
+    let data_dir_a = fixture.join("data-a");
+    let data_dir_b = fixture.join("data-b");
+    fs::create_dir_all(&root).unwrap();
+
+    for index in 0..20 {
+        let content = format!(
+            "# Doc {index}\n\nParagraph {index} explaining retrieval quality and chunking.\n\n```rust\nlet x_{index} = {index};\n```\n"
+        );
+        fs::write(root.join(format!("doc-{index:02}.md")), content).unwrap();
+    }
+    fs::write(root.join("bad-utf8.md"), [0xff, 0xfe, 0xfd]).unwrap();
+
+    let chunker = default_chunker(DEFAULT_MAX_TOKENS);
+    let report_a = hrr::ingest_with_chunker(&root, "t", "s", &data_dir_a, &chunker).unwrap();
+    let report_b = hrr::ingest_with_chunker(&root, "t", "s", &data_dir_b, &chunker).unwrap();
+
+    assert_eq!(report_a.added, 20);
+    assert_eq!(
+        report_a
+            .failures
+            .len(),
+        1
+    );
+    assert_eq!(report_a.failures[0].relative_path, "bad-utf8.md");
+    assert_eq!(report_a.chunks_written, report_b.chunks_written);
+
+    // Second run skips every unchanged valid file before parse/tokenize work.
+    let rerun = hrr::ingest_with_chunker(&root, "t", "s", &data_dir_a, &chunker).unwrap();
+    assert_eq!(rerun.added, 0);
+    assert_eq!(rerun.updated, 0);
+    assert_eq!(rerun.unchanged, 20);
+    assert_eq!(
+        rerun
+            .failures
+            .len(),
+        1
+    );
+
+    let conn_a = rusqlite::Connection::open(data_dir_a.join("corpus.sqlite3")).unwrap();
+    let conn_b = rusqlite::Connection::open(data_dir_b.join("corpus.sqlite3")).unwrap();
+    let rows = |conn: &rusqlite::Connection| -> Vec<(String, i64, i64, String)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT relative_path, start_byte, end_byte, context_prefix
+                 FROM chunks ORDER BY relative_path, chunk_index",
+            )
+            .unwrap();
+        stmt.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
+    assert_eq!(rows(&conn_a), rows(&conn_b));
+    drop(conn_a);
+    drop(conn_b);
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn standalone_rule_marker_attaches_to_following_heading_and_tiny_tail_merges() {
+    let rule_doc = "r[attributes]\n\n# Attributes\n\nAttributes configure items.\n";
+    let chunker = default_chunker(DEFAULT_MAX_TOKENS);
+    let rule_chunks = chunker
+        .chunk_document(
+            rule_doc,
+            &parse_document(rule_doc, "attributes.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(rule_chunks.len(), 1);
+    assert!(
+        rule_doc[rule_chunks[0]
+            .range
+            .clone()]
+        .starts_with("r[attributes]")
+    );
+    assert!(
+        rule_doc[rule_chunks[0]
+            .range
+            .clone()]
+        .contains("Attributes configure items.")
+    );
+
+    let code_plus_tiny_tail = "\
+# Example
+
+Intro sentence:
+
+```rust
+let value = 42;
+```
+
+Perfect!
+";
+    let tail_chunks = default_chunker(96)
+        .chunk_document(
+            code_plus_tiny_tail,
+            &parse_document(code_plus_tiny_tail, "ex.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(tail_chunks.len(), 1);
+    assert!(
+        code_plus_tiny_tail[tail_chunks[0]
+            .range
+            .clone()]
+        .contains("Perfect!")
+    );
+}
+
+#[test]
+fn long_html_comment_stays_out_of_canonical_text_and_rule_marker_survives_tight_budget() {
+    let long_comment = format!("<!-- {} -->", "hidden scaffolding note ".repeat(80));
+    let source =
+        format!("# Anchors\n\nIntro line:\n\n{long_comment}\n\n```rust\nlet x = 1;\n```\n");
+    let chunker = default_chunker(64);
+    let parsed = parse_document(&source, "anchors.md", DocumentFormat::Markdown);
+    let chunks = chunker
+        .chunk_document(&source, &parsed)
+        .unwrap();
+    assert_eq!(chunks.len(), 1);
+    assert!(chunks[0].token_count <= 64);
+
+    let fixture = temp_fixture("long-comment-canon");
+    let root = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("anchors.md"), &source).unwrap();
+    hrr::ingest_with_chunker(&root, "t", "s", &data_dir, &chunker).unwrap();
+    let index = hrr::KeywordIndex::build_from_sqlite(&data_dir).unwrap();
+    assert!(
+        index
+            .search("scaffolding", "t", Some(&["s"]), 5)
+            .unwrap()
+            .is_empty(),
+        "long HTML comment must not enter canonical BM25 index text"
+    );
+    assert_eq!(
+        index
+            .search("Intro", "t", Some(&["s"]), 5)
+            .unwrap()
+            .len(),
+        1
+    );
+    fs::remove_dir_all(fixture).unwrap();
+
+    // When heading + rule marker + body exceeds max_tokens, the carried `r[...]` marker
+    // must still be emitted instead of being silently dropped.
+    let tight_rule = format!(
+        "r[attributes.tight]\n\n# {}\n\nBody text that fits alone.\n",
+        "Heading ".repeat(20)
+    );
+    let tight_chunker = default_chunker(32);
+    let tight_chunks = tight_chunker
+        .chunk_document(
+            &tight_rule,
+            &parse_document(&tight_rule, "tight.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(
+        tight_chunks
+            .iter()
+            .any(|chunk| tight_rule[chunk
+                .range
+                .clone()]
+            .contains("r[attributes.tight]")),
+        "carried rule marker must not disappear when heading+body exceeds max_tokens"
+    );
+
+    // Even when a carried `r[...]` marker precedes a heading with no body at EOF, it
+    // must still be emitted rather than silently dropped.
+    let eof_rule = "r[attributes.eof]\n\n# Heading\n";
+    let eof_chunks = default_chunker(DEFAULT_MAX_TOKENS)
+        .chunk_document(
+            eof_rule,
+            &parse_document(eof_rule, "eof.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(eof_chunks.len(), 1);
+    assert_eq!(
+        &eof_rule[eof_chunks[0]
+            .range
+            .clone()],
+        "r[attributes.eof]"
+    );
+}
+
+#[test]
+fn deep_audit_regressions_nested_heading_index_text_explain_and_overlap() {
+    // 1. Nested heading between a paragraph and code inside an oversized blockquote
+    // must never be silently dropped.
+    let long_para = "Background explanation inside a blockquote. ".repeat(14);
+    let blockquote =
+        format!("> {long_para}\n>\n> ## Important\n>\n> ```rust\n> let keep_me = 1;\n> ```\n");
+    let bq_chunks = default_chunker(80)
+        .chunk_document(
+            &blockquote,
+            &parse_document(&blockquote, "bq.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(
+        bq_chunks
+            .iter()
+            .any(|chunk| blockquote[chunk
+                .range
+                .clone()]
+            .contains("## Important")),
+        "nested heading between paragraph and code must be preserved"
+    );
+
+    // 2 & 3. Chunk::index_text omits hidden HTML scaffolding (matching token_count), and
+    // BM25 load_explain_context reports has_search_label=false with heading_context intact.
+    let long_comment = format!("<!-- {} -->", "hidden scaffolding note ".repeat(40));
+    let scaff_doc =
+        format!("# Anchors\n\nIntro line:\n\n{long_comment}\n\n```rust\nlet x = 1;\n```\n");
+    let chunker = default_chunker(64);
+    let scaff_chunks = chunker
+        .chunk_document(
+            &scaff_doc,
+            &parse_document(&scaff_doc, "anchors.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(scaff_chunks.len(), 1);
+    let rendered = scaff_chunks[0].index_text(&scaff_doc);
+    assert!(!rendered.contains("hidden scaffolding note"));
+    assert_eq!(
+        chunker
+            .count_tokens(&rendered, true)
+            .unwrap(),
+        scaff_chunks[0].token_count
+    );
+
+    let fixture = temp_fixture("explain-scaff-label");
+    let root = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("anchors.md"), &scaff_doc).unwrap();
+    hrr::ingest_with_chunker(&root, "t", "s", &data_dir, &chunker).unwrap();
+    let index = hrr::KeywordIndex::build_snapshot(&data_dir).unwrap();
+    let hits = index
+        .search("Intro", "t", Some(&["s"]), 5)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    let hit_refs: Vec<_> = hits
+        .iter()
+        .collect();
+    let (_kw_enabled, contexts) = index
+        .load_explain_context(&data_dir, &hit_refs)
+        .unwrap();
+    assert_eq!(contexts.len(), 1);
+    assert!(!contexts[0].has_search_label);
+    assert_eq!(contexts[0].heading_context, "Anchors");
+    fs::remove_dir_all(fixture).unwrap();
+
+    // 4. Prose overlap must not cross fenced code blocks even when code_language is None.
+    let ov_doc = format!(
+        "# Steps\n\nIntro:\n\n```rust\nlet first = 1;\n```\n\n{}",
+        "Follow-up prose sentence about running cargo build cleanly. ".repeat(6)
+    );
+    let ov_chunker = default_chunker(64)
+        .with_overlap_tokens(32)
+        .unwrap();
+    let ov_chunks = ov_chunker
+        .chunk_document(
+            &ov_doc,
+            &parse_document(&ov_doc, "steps.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(ov_chunks.len() >= 2);
+    for pair in ov_chunks.windows(2) {
+        let prev = &ov_doc[pair[0]
+            .range
+            .clone()];
+        let curr = &ov_doc[pair[1]
+            .range
+            .clone()];
+        if pair[1]
+            .range
+            .start
+            < pair[0]
+                .range
+                .end
+        {
+            assert!(
+                !prev.contains("```") && !curr.contains("```"),
+                "prose overlap must not cross fenced code blocks"
+            );
+        }
+    }
+
+    // 5. Plain-text document with literal HTML comment preserves it in Chunk::index_text().
+    let plain_source = "Plain note with <!-- literal --> preserved.";
+    let plain_chunks = chunker
+        .chunk_document(
+            plain_source,
+            &parse_document(plain_source, "note.txt", DocumentFormat::PlainText),
+        )
+        .unwrap();
+    assert_eq!(plain_chunks.len(), 1);
+    assert!(
+        plain_chunks[0]
+            .index_text(plain_source)
+            .contains("<!-- literal -->")
+    );
+
+    // 6. Unlabeled oversized fenced code block must not overlap between interior fragments.
+    let mut unlabeled_code = String::from("# RawCode\n\n```\n");
+    for i in 0..30 {
+        let _ = writeln!(unlabeled_code, "let line_{i} = compute_value({i});");
+    }
+    unlabeled_code.push_str("```\n");
+    let unlabeled_chunks = ov_chunker
+        .chunk_document(
+            &unlabeled_code,
+            &parse_document(&unlabeled_code, "raw.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(unlabeled_chunks.len() >= 3);
+    for pair in unlabeled_chunks.windows(2) {
+        assert!(
+            pair[1]
+                .range
+                .start
+                >= pair[0]
+                    .range
+                    .end,
+            "interior fragments of unlabeled code block must not overlap"
+        );
     }
 }
