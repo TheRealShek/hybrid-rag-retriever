@@ -160,12 +160,12 @@ flowchart LR
     Check -->|Yes| Open["Open pinned ReloadPolicy::Manual reader"]
     Rebuild --> Open
     Open --> Filter["Apply mandatory tenant + optional source filter"]
-    Filter --> Rank["Score BM25 (passage + 0.25 × label)"]
+    Filter --> Rank["Score BM25 (body + 0.75 × heading_context + 0.25 × label)"]
 ```
 
-In [standalone BM25](SPEC.md#ranking-defaults), generic English function words use a query-time weight multiplier of `0.3` when at least one content term is present (leaving pure function-word and quoted single-token literal queries at `1.0`). Clearly separable multi-intent queries are automatically split by `src/search/keyword/decompose.rs` (up to 4 subqueries, preserving shared topic/context and bailing out on comparisons, lists, quotes/code, and orphan pronouns) and merged with xQuAD-inspired greedy selection (`lambda = 0.7`, `gamma = 0.8`) anchored on the original query. Each list is max-normalized independently and filtered by the same tenant and source scope. Hybrid retrieval continues to call unweighted single-query BM25 (`KeywordSearchOptions::baseline()`).
+Standalone BM25 uses Tantivy index format `3:`, storing body (+ code language) in `index_text`, headings in a separate `heading_context` field (separate `avgdl` and `df`, default weight `0.75`), and optional context labels in `search_label` (default weight `0.25`). By default, all terms use weight `1.0` (`bm25_function_word_weight` remains opt-in for experiments). Clearly separable multi-intent queries are automatically split by `src/search/keyword/decompose.rs` (up to 4 subqueries, preserving shared topic/context and bailing out on comparisons, lists, quotes/code, and orphan pronouns) and merged with xQuAD-inspired greedy selection (`lambda = 0.7`, `gamma = 0.8`) anchored on the original query. Each list is max-normalized independently and filtered by the same tenant and source scope. Hybrid retrieval continues to call single-query BM25 (`KeywordSearchOptions::baseline()`, using the same `heading_context` field weight without splitting).
 
-For standalone BM25, `--explain` opens a pinned (`ReloadPolicy::Manual`) snapshot (rebuilding if missing or stale), ranks and scores each analyzed term against the returned documents with the same Tantivy `Searcher`, and verifies the pinned fingerprint inside the read-only SQLite transaction that loads passage text and indexing metadata. Concurrent corpus changes fail clearly with a stale-snapshot error. Headings and body share a field, so a term appearing in both still has one passage score. The label contribution already includes its weight.
+For standalone BM25, `--explain` opens a pinned (`ReloadPolicy::Manual`) snapshot (rebuilding if missing or stale), ranks and scores each analyzed term against the returned documents with the same Tantivy `Searcher`, and verifies the pinned fingerprint inside the read-only SQLite transaction that loads passage text and indexing metadata. Concurrent corpus changes fail clearly with a stale-snapshot error. The `heading_context` and `search_label` contributions already include their weights.
 
 ### 4.4 Embeddings and vector search (Phase 3)
 
