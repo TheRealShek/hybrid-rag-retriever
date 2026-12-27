@@ -215,6 +215,8 @@ pub(crate) struct StoredChunk<'a> {
     pub(crate) code_language: Option<String>,
     pub(crate) token_count: usize,
     pub(crate) text: &'a str,
+    /// Borrowed original document bytes for lazy scaffolding resolution without refetching.
+    pub(crate) original: &'a [u8],
 }
 
 /// Traverse one caller-pinned corpus snapshot, fetching each document body only once.
@@ -300,6 +302,7 @@ fn read_chunk<'a>(
         code_language: row.get(5)?,
         token_count: row.get::<_, i64>(6)? as usize,
         text,
+        original,
     })
 }
 

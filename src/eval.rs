@@ -992,11 +992,6 @@ fn is_invisible_gap(doc: Option<&str>, path: &str, start: usize, end: usize) -> 
     crate::ingest::is_covered_by_spans(text, &(start..end), &parsed.html_scaffolding_spans)
 }
 
-#[cfg(feature = "embeddings")]
-fn is_span_covered(span: &EvidenceSpan, merged: &RangeMap<'_>) -> bool {
-    is_span_covered_in_doc(span, merged, None)
-}
-
 fn is_span_covered_in_doc(span: &EvidenceSpan, merged: &RangeMap<'_>, doc: Option<&str>) -> bool {
     let key = (
         span.source

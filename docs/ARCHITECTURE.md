@@ -105,7 +105,7 @@ Each data directory binds one incompatible indexing configuration (via `corpus_s
 
 ### 4.1 Ingestion (Phase 1)
 
-Ingestion imports one `(tenant, source, root)` in a single `Immediate` SQLite transaction. One coordinator thread scans and sorts relative paths, reads bounded batches (64 files or 16 MiB), and compares each file's BLAKE3 revision and versioned chunking config hash before dispatching any work, so unchanged documents skip parsing and tokenization entirely. Changed files run through a bounded worker pool (up to 8 threads sharing one immutable `tokenizers::Tokenizer`, with no nested parallelism) that isolates per-file errors. The coordinator writes results in deterministic sorted path order, frees batch buffers before the next batch, verifies the source root still matches, commits SQLite, and rebuilds Tantivy `v3` once afterward. If a file changes mid-read or the source root moves, the transaction rolls back.
+Ingestion imports one `(tenant, source, root)` in a single `Immediate` SQLite transaction. One coordinator thread scans and sorts relative paths, reads bounded batches (flushing before crossing 64 files or 16 MiB; oversized single files run alone), and compares each file's BLAKE3 revision and versioned chunking config hash before dispatching any work, so unchanged documents skip parsing and tokenization entirely. Changed files run through a bounded worker pool (up to 8 threads sharing one immutable `tokenizers::Tokenizer` with sequential per-worker tokenization and no nested Rayon pools) that isolates per-file errors. The coordinator writes results in deterministic sorted path order, frees batch buffers before the next batch, verifies the source root still matches, commits SQLite, and rebuilds Tantivy `v3` once afterward. Chunking, context labels, Tantivy BM25 `v3`, and vector builds share one canonical scaffolding-stripped body path (`CachedDocScaffolding`). If a file changes mid-read or the source root moves, the transaction rolls back.
 
 ```mermaid
 flowchart TD
@@ -134,7 +134,7 @@ flowchart TD
 
 The parser keeps introductory prose, headings, and following code examples as separate byte ranges. [scaffolding.rs](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding (complete comments, empty `id` anchors, bare `<dl>`, `</dl>`, `</Listing>` wrappers). Scaffolding is filtered *before* section planning, trimmed from chunk edges, and excluded from index text assembly and token budgeting while keeping contiguous original UTF-8 ranges for citations.
 
-Default settings: `512` max tokens (`CHUNKER_VERSION = 4`, including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
+Default settings: `512` max tokens (`CHUNKER_VERSION = 5`, including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
 
 With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
 

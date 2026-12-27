@@ -30,7 +30,7 @@ pub const DEFAULT_TOKENIZER_BLAKE3: &str =
     "6e933bf59db40b8b2a0de480fe5006662770757e1e1671eb7e48ff6a5f00b0b4";
 
 const PARSER_VERSION: u32 = 2;
-const CHUNKER_VERSION: u32 = 4;
+const CHUNKER_VERSION: u32 = 5;
 const CONTEXT_POLICY_VERSION: u32 = 1;
 
 /// A passage derived from a parsed document, with its original byte range kept separate
@@ -557,10 +557,7 @@ impl Chunker {
                     strip_scaffolding(source, &units[index].range, scaffolding_spans).into_owned()
                 })
                 .collect();
-            let encodings = self
-                .tokenizer
-                .encode_batch(batch_inputs, false)
-                .map_err(|error| ChunkError::Tokenizer(error.to_string()))?;
+            let encodings = encode_batch_serial(&self.tokenizer, &batch_inputs, false)?;
             for (unit_index, encoding) in missing_indices
                 .into_iter()
                 .zip(encodings)
@@ -838,6 +835,35 @@ impl Chunker {
                 scaffolding_spans,
                 drafts,
             )?;
+        }
+
+        // Safety net: if a pre-heading `r[...]` rule marker was carried into this section
+        // and chunk 1 did not fit with the heading+marker prefix, emit the marker as its
+        // own draft so no rule ID is ever silently dropped.
+        if let Some(rule_range) = &section.carried_rule_range
+            && drafts
+                .get(section_start_draft)
+                .is_none_or(|first| {
+                    first
+                        .range
+                        .start
+                        > rule_range.start
+                })
+        {
+            drafts.insert(
+                section_start_draft,
+                ChunkDraft {
+                    range: rule_range.clone(),
+                    heading_path: section
+                        .heading_path
+                        .clone(),
+                    context_prefix: full_prefix.to_owned(),
+                    code_language: None,
+                    local_heading_range: None,
+                    dedup_prefix: None,
+                    full_prefix: full_prefix.to_owned(),
+                },
+            );
         }
 
         // Merge tiny trailing/orphan prose drafts (< 36 body tokens, e.g. "Perfect!" or a
@@ -1232,10 +1258,7 @@ impl Chunker {
             .iter()
             .map(|sentence| strip_scaffolding(source, sentence, scaffolding_spans).into_owned())
             .collect();
-        let encodings = self
-            .tokenizer
-            .encode_batch(batch_inputs, false)
-            .map_err(|error| ChunkError::Tokenizer(error.to_string()))?;
+        let encodings = encode_batch_serial(&self.tokenizer, &batch_inputs, false)?;
         let sentence_tokens: Vec<usize> = encodings
             .iter()
             .map(tokenizers::Encoding::len)
@@ -1529,10 +1552,7 @@ impl Chunker {
             .iter()
             .map(|line| strip_scaffolding(source, line, scaffolding_spans).into_owned())
             .collect();
-        let encodings = self
-            .tokenizer
-            .encode_batch(batch_inputs, false)
-            .map_err(|error| ChunkError::Tokenizer(error.to_string()))?;
+        let encodings = encode_batch_serial(&self.tokenizer, &batch_inputs, false)?;
         let line_tokens: Vec<usize> = encodings
             .iter()
             .map(tokenizers::Encoding::len)
@@ -1861,10 +1881,7 @@ impl Chunker {
                 )
             })
             .collect();
-        let encodings = self
-            .tokenizer
-            .encode_batch(assembled.clone(), true)
-            .map_err(|error| ChunkError::Tokenizer(error.to_string()))?;
+        let encodings = encode_batch_serial(&self.tokenizer, &assembled, true)?;
 
         let mut chunks = Vec::with_capacity(drafts.len());
         for ((draft, index_text), encoding) in drafts
@@ -2138,6 +2155,7 @@ struct SectionItem {
 struct SectionPlan {
     title: String,
     local_heading: Option<LocalHeading>,
+    carried_rule_range: Option<Range<usize>>,
     heading_path: Vec<Arc<str>>,
     items: Vec<SectionItem>,
 }
@@ -2201,49 +2219,65 @@ fn collect_sections(
 
         match &block.kind {
             BlockKind::Heading { text, .. } => {
-                let mut carried_rule_start: Option<usize> = None;
-                if let Some(section) = current.take()
-                    && !section
+                let mut carried_rule_range: Option<Range<usize>> = None;
+                if let Some(mut section) = current.take() {
+                    if !section
                         .items
                         .is_empty()
-                {
-                    if section
-                        .local_heading
-                        .is_none()
-                        && section
-                            .items
-                            .len()
-                            == 1
-                        && is_standalone_rule_marker(
-                            &source[section.items[0]
-                                .range
-                                .clone()],
-                        )
                     {
-                        // Attach standalone rule markers (e.g. Rust Reference `r[attributes]`)
-                        // that immediately precede a heading to that heading's section instead
-                        // of emitting a 7-token orphan chunk.
-                        carried_rule_start = Some(
-                            section.items[0]
-                                .range
-                                .start,
-                        );
-                    } else {
+                        if section
+                            .local_heading
+                            .is_none()
+                            && section
+                                .items
+                                .len()
+                                == 1
+                            && is_standalone_rule_marker(
+                                &source[section.items[0]
+                                    .range
+                                    .clone()],
+                            )
+                        {
+                            // Attach standalone rule markers (e.g. Rust Reference `r[attributes]`)
+                            // that immediately precede a heading to that heading's section instead
+                            // of emitting a 7-token orphan chunk.
+                            carried_rule_range = Some(
+                                section.items[0]
+                                    .range
+                                    .clone(),
+                            );
+                        } else {
+                            sections.push(section);
+                        }
+                    } else if let Some(rule_range) = section
+                        .carried_rule_range
+                        .take()
+                    {
+                        section
+                            .items
+                            .push(SectionItem {
+                                range: rule_range,
+                                kind: SectionItemKind::Paragraph,
+                            });
                         sections.push(section);
                     }
                 }
-                let raw_heading_start = carried_rule_start.map_or(
-                    block
-                        .range
-                        .start,
-                    |start| {
-                        start.min(
-                            block
-                                .range
-                                .start,
-                        )
-                    },
-                );
+                let raw_heading_start = carried_rule_range
+                    .as_ref()
+                    .map_or(
+                        block
+                            .range
+                            .start,
+                        |range| {
+                            range
+                                .start
+                                .min(
+                                    block
+                                        .range
+                                        .start,
+                                )
+                        },
+                    );
                 let heading_range = trim_scaffolding_edges(
                     source,
                     raw_heading_start
@@ -2268,17 +2302,30 @@ fn collect_sections(
                     local_heading: (!heading_range.is_empty()).then_some(LocalHeading {
                         range: heading_range,
                     }),
+                    carried_rule_range,
                     heading_path,
                     items: Vec::new(),
                 });
             }
             BlockKind::Rule => {
-                if let Some(section) = current.take()
-                    && !section
+                if let Some(mut section) = current.take() {
+                    if !section
                         .items
                         .is_empty()
-                {
-                    sections.push(section);
+                    {
+                        sections.push(section);
+                    } else if let Some(rule_range) = section
+                        .carried_rule_range
+                        .take()
+                    {
+                        section
+                            .items
+                            .push(SectionItem {
+                                range: rule_range,
+                                kind: SectionItemKind::Paragraph,
+                            });
+                        sections.push(section);
+                    }
                 }
             }
             BlockKind::Html => {
@@ -2302,6 +2349,7 @@ fn collect_sections(
                         .title
                         .clone(),
                     local_heading: None,
+                    carried_rule_range: None,
                     heading_path: block
                         .heading_path
                         .clone(),
@@ -2347,6 +2395,7 @@ fn collect_sections(
                         .title
                         .clone(),
                     local_heading: None,
+                    carried_rule_range: None,
                     heading_path: block
                         .heading_path
                         .clone(),
@@ -2362,12 +2411,24 @@ fn collect_sections(
         }
     }
 
-    if let Some(section) = current
-        && !section
+    if let Some(mut section) = current {
+        if !section
             .items
             .is_empty()
-    {
-        sections.push(section);
+        {
+            sections.push(section);
+        } else if let Some(rule_range) = section
+            .carried_rule_range
+            .take()
+        {
+            section
+                .items
+                .push(SectionItem {
+                    range: rule_range,
+                    kind: SectionItemKind::Paragraph,
+                });
+            sections.push(section);
+        }
     }
 
     sections
@@ -2676,6 +2737,138 @@ pub(crate) fn strip_html_scaffolding_for_range<'a>(
     scaffolding_spans: &[Range<usize>],
 ) -> Cow<'a, str> {
     strip_scaffolding(source, range, scaffolding_spans)
+}
+
+/// Per-document cache for lazy Markdown HTML scaffolding stripping shared by Tantivy
+/// keyword indexing and vector snapshot building. Avoids refetching `original` bytes
+/// from SQLite and ensures both indexes consume the exact same canonical body text
+/// produced by chunking.
+#[derive(Default)]
+pub(crate) struct CachedDocScaffolding {
+    key: Option<(String, String, String, [u8; 32])>,
+    spans: Vec<Range<usize>>,
+}
+
+impl CachedDocScaffolding {
+    pub(crate) fn canonical_body<'a>(
+        &mut self,
+        location: &crate::corpus::ChunkLocation<&str>,
+        original: &[u8],
+        raw_body: &'a str,
+    ) -> Cow<'a, str> {
+        if !raw_body.contains('<')
+            || !Path::new(location.relative_path)
+                .extension()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            return Cow::Borrowed(raw_body);
+        }
+
+        let cache_hit = self
+            .key
+            .as_ref()
+            .is_some_and(|(t, s, p, r)| {
+                t == location.tenant_id
+                    && s == location.source_id
+                    && p == location.relative_path
+                    && *r == location.revision
+            });
+        if !cache_hit {
+            let spans = std::str::from_utf8(original)
+                .ok()
+                .map(|doc_text| {
+                    let filename = Path::new(location.relative_path)
+                        .file_name()
+                        .and_then(std::ffi::OsStr::to_str)
+                        .unwrap_or(location.relative_path);
+                    super::parsing::parse_document(
+                        doc_text,
+                        filename,
+                        super::parsing::DocumentFormat::Markdown,
+                    )
+                    .html_scaffolding_spans
+                })
+                .unwrap_or_default();
+            self.key = Some((
+                location
+                    .tenant_id
+                    .to_owned(),
+                location
+                    .source_id
+                    .to_owned(),
+                location
+                    .relative_path
+                    .to_owned(),
+                location.revision,
+            ));
+            self.spans = spans;
+        }
+
+        if self
+            .spans
+            .is_empty()
+        {
+            return Cow::Borrowed(raw_body);
+        }
+        // Slice `raw_body` directly using shifted span coordinates so we never revalidate
+        // the entire document as UTF-8 on every chunk cache hit.
+        let range = location.start_byte..location.end_byte;
+        let first_idx = self
+            .spans
+            .partition_point(|span| span.end <= range.start);
+        let Some(first_span) = self
+            .spans
+            .get(first_idx)
+        else {
+            return Cow::Borrowed(raw_body);
+        };
+        if first_span.start >= range.end {
+            return Cow::Borrowed(raw_body);
+        }
+
+        let mut output = String::with_capacity(raw_body.len());
+        let mut cursor = range.start;
+        for span in &self.spans[first_idx..] {
+            if span.start >= range.end {
+                break;
+            }
+            if span.start > cursor {
+                output.push_str(&raw_body[cursor - range.start..span.start - range.start]);
+            }
+            cursor = cursor.max(
+                span.end
+                    .min(range.end),
+            );
+        }
+        if cursor < range.end {
+            output.push_str(&raw_body[cursor - range.start..]);
+        }
+        let trimmed = output.trim();
+        if trimmed.len() == output.len() {
+            Cow::Owned(output)
+        } else {
+            Cow::Owned(trimmed.to_owned())
+        }
+    }
+}
+
+/// Tokenize a batch sequentially on the current thread so our bounded ingest worker pool
+/// never spawns nested Rayon parallelism inside `tokenizers::Tokenizer::encode_batch`.
+fn encode_batch_serial(
+    tokenizer: &Tokenizer,
+    inputs: &[String],
+    add_special_tokens: bool,
+) -> Result<Vec<tokenizers::Encoding>, ChunkError> {
+    let mut encodings = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        encodings.push(
+            tokenizer
+                .encode(input.as_str(), add_special_tokens)
+                .map_err(|error| ChunkError::Tokenizer(error.to_string()))?,
+        );
+    }
+    Ok(encodings)
 }
 
 fn strip_scaffolding<'a>(

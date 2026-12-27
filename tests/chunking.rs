@@ -1306,3 +1306,80 @@ Perfect!
         .contains("Perfect!")
     );
 }
+
+#[test]
+fn long_html_comment_stays_out_of_canonical_text_and_rule_marker_survives_tight_budget() {
+    let long_comment = format!("<!-- {} -->", "hidden scaffolding note ".repeat(80));
+    let source =
+        format!("# Anchors\n\nIntro line:\n\n{long_comment}\n\n```rust\nlet x = 1;\n```\n");
+    let chunker = default_chunker(64);
+    let parsed = parse_document(&source, "anchors.md", DocumentFormat::Markdown);
+    let chunks = chunker
+        .chunk_document(&source, &parsed)
+        .unwrap();
+    assert_eq!(chunks.len(), 1);
+    assert!(chunks[0].token_count <= 64);
+
+    let fixture = temp_fixture("long-comment-canon");
+    let root = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("anchors.md"), &source).unwrap();
+    hrr::ingest_with_chunker(&root, "t", "s", &data_dir, &chunker).unwrap();
+    let index = hrr::KeywordIndex::build_from_sqlite(&data_dir).unwrap();
+    assert!(
+        index
+            .search("scaffolding", "t", Some(&["s"]), 5)
+            .unwrap()
+            .is_empty(),
+        "long HTML comment must not enter canonical BM25 index text"
+    );
+    assert_eq!(
+        index
+            .search("Intro", "t", Some(&["s"]), 5)
+            .unwrap()
+            .len(),
+        1
+    );
+    fs::remove_dir_all(fixture).unwrap();
+
+    // When heading + rule marker + body exceeds max_tokens, the carried `r[...]` marker
+    // must still be emitted instead of being silently dropped.
+    let tight_rule = format!(
+        "r[attributes.tight]\n\n# {}\n\nBody text that fits alone.\n",
+        "Heading ".repeat(20)
+    );
+    let tight_chunker = default_chunker(32);
+    let tight_chunks = tight_chunker
+        .chunk_document(
+            &tight_rule,
+            &parse_document(&tight_rule, "tight.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(
+        tight_chunks
+            .iter()
+            .any(|chunk| tight_rule[chunk
+                .range
+                .clone()]
+            .contains("r[attributes.tight]")),
+        "carried rule marker must not disappear when heading+body exceeds max_tokens"
+    );
+
+    // Even when a carried `r[...]` marker precedes a heading with no body at EOF, it
+    // must still be emitted rather than silently dropped.
+    let eof_rule = "r[attributes.eof]\n\n# Heading\n";
+    let eof_chunks = default_chunker(DEFAULT_MAX_TOKENS)
+        .chunk_document(
+            eof_rule,
+            &parse_document(eof_rule, "eof.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(eof_chunks.len(), 1);
+    assert_eq!(
+        &eof_rule[eof_chunks[0]
+            .range
+            .clone()],
+        "r[attributes.eof]"
+    );
+}

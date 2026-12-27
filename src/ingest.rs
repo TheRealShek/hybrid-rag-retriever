@@ -4,13 +4,13 @@ mod discovery;
 mod files;
 mod parsing;
 
+pub(crate) use chunking::{
+    CachedDocScaffolding, assemble_index_text, hash_length_delimited, is_covered_by_spans,
+    strip_html_scaffolding_for_range,
+};
 pub use chunking::{
     Chunk, ChunkError, Chunker, DEFAULT_KEYWORD_CONTEXT, DEFAULT_MAX_TOKENS,
     DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
-};
-pub(crate) use chunking::{
-    assemble_index_text, hash_length_delimited, is_covered_by_spans,
-    strip_html_scaffolding_for_range,
 };
 pub use discovery::{DiscoveredSource, DiscoveryError, discover_source};
 pub use parsing::{BlockKind, DocumentBlock, DocumentFormat, ParsedDocument, parse_document};
@@ -271,6 +271,16 @@ fn ingest_chunks(
         }
 
         let file_bytes = bytes.len() as u64;
+        // Flush *before* pushing a file that would exceed the batch byte or file cap so
+        // peak batch RAM stays bounded (an oversized single file runs alone).
+        if !batch.is_empty()
+            && (batch.len() >= DEFAULT_BATCH_MAX_FILES
+                || batch_bytes.saturating_add(file_bytes) > DEFAULT_BATCH_MAX_BYTES)
+        {
+            flush_batch(&mut batch, &mut transaction, &mut report)?;
+            batch_bytes = 0;
+        }
+
         batch.push(PendingDocument {
             relative_path,
             bytes,
@@ -402,8 +412,13 @@ fn process_one(pending: &PendingDocument<'_>, chunker: &Chunker) -> WorkerOutcom
         }
     };
     if let Some(document_labels) = &pending.document_labels
-        && let Err(error) =
-            document_labels.apply(chunker, text, &pending.relative_path, &mut chunks)
+        && let Err(error) = document_labels.apply(
+            chunker,
+            text,
+            &parsed.html_scaffolding_spans,
+            &pending.relative_path,
+            &mut chunks,
+        )
     {
         return WorkerOutcome::Abort(error);
     }

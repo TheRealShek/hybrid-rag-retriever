@@ -6,7 +6,10 @@ use super::{
     BgePassageEncoder, EmbeddingError, VectorDocument, VectorError, VectorIndex, VectorOccurrence,
     WriteDocument,
 };
-use crate::{DEFAULT_TOKENIZER_BLAKE3, corpus, ingest::assemble_index_text};
+use crate::{
+    DEFAULT_TOKENIZER_BLAKE3, corpus,
+    ingest::{CachedDocScaffolding, assemble_index_text},
+};
 
 const BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
@@ -64,16 +67,19 @@ impl VectorIndex {
             let transaction = connection.transaction()?;
             let fingerprint = Self::fingerprint_corpus(&transaction)?;
             let mut batch = Vec::with_capacity(batch_size);
+            let mut scaffolding_cache = CachedDocScaffolding::default();
 
             corpus::visit_chunks(&transaction, |chunk| {
+                let location = chunk.location;
+                let canonical_body =
+                    scaffolding_cache.canonical_body(&location, chunk.original, chunk.text);
                 let text = assemble_index_text(
                     &chunk.context_prefix,
                     chunk
                         .code_language
                         .as_deref(),
-                    chunk.text,
+                    &canonical_body,
                 );
-                let location = chunk.location;
                 batch.push((
                     VectorOccurrence {
                         tenant_id: location
@@ -235,7 +241,7 @@ impl VectorIndex {
         let corpus = corpus::vector_fingerprint(connection)?;
         let mut hasher = blake3::Hasher::new();
         for part in [
-            "hrr-vector-v1",
+            "hrr-vector-v2",
             MODEL_BLAKE3,
             DEFAULT_TOKENIZER_BLAKE3,
             &corpus,

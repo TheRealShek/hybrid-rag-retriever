@@ -1,12 +1,16 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
+use std::ops::Range;
 use std::path::Path;
 
 use serde::Deserialize;
 
 use super::chunking::hash_length_delimited;
-use super::{Chunk, Chunker, DEFAULT_MAX_TOKENS, IngestError, assemble_index_text};
+use super::{
+    Chunk, Chunker, DEFAULT_MAX_TOKENS, IngestError, assemble_index_text,
+    strip_html_scaffolding_for_range,
+};
 
 pub(super) const LABEL_HEADROOM: usize = 48;
 
@@ -121,6 +125,7 @@ impl DocumentLabels<'_> {
         &self,
         chunker: &Chunker,
         text: &str,
+        scaffolding_spans: &[Range<usize>],
         path: &str,
         chunks: &mut [Chunk],
     ) -> Result<(), IngestError> {
@@ -157,10 +162,8 @@ impl DocumentLabels<'_> {
                     ))
                 })?;
 
-            let passage = &text[chunk
-                .range
-                .clone()];
-            let fitted = fit_label(chunker, chunk, passage, label)?;
+            let passage = strip_html_scaffolding_for_range(text, &chunk.range, scaffolding_spans);
+            let fitted = fit_label(chunker, chunk, &passage, label)?;
             chunk.keyword_input_hash = hash_length_delimited(&[
                 b"keyword",
                 chunker.config_hash(),

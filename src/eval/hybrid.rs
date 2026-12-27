@@ -8,8 +8,8 @@ use super::vector::{VectorEvalMetadata, evaluate_preembedded_vector_questions, o
 use super::{
     EvalConfig, EvalDataset, EvalError, EvalQuestion, EvidenceDocs, ModeReport, RankedSpan,
     VectorEvalError, VectorEvalReport, aggregate_mode_report, count_duplicate_texts,
-    covered_ranges, evaluate_modes, is_source_allowed, is_span_covered, open_bm25_snapshot,
-    score_with_citations_and_docs,
+    covered_ranges, evaluate_modes, is_source_allowed, is_span_covered_in_doc, lookup_doc,
+    open_bm25_snapshot, score_with_citations_and_docs,
 };
 use crate::search::{
     BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, Fusion, HybridError, HybridRanking, HybridSearch,
@@ -476,8 +476,13 @@ fn evidence_changes(
         if span.grade < 2 || !is_source_allowed(question, &span.source) {
             continue;
         }
-        let was_covered = is_span_covered(span, &before);
-        let is_covered = is_span_covered(span, &after);
+        let doc = lookup_doc(
+            evidence_docs,
+            &question.tenant,
+            &(&span.source, &span.path, &span.revision),
+        );
+        let was_covered = is_span_covered_in_doc(span, &before, doc);
+        let is_covered = is_span_covered_in_doc(span, &after, doc);
         lost += usize::from(was_covered && !is_covered);
         gained += usize::from(!was_covered && is_covered);
     }
