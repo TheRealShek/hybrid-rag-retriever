@@ -86,6 +86,7 @@ cargo test --locked --features embeddings --test vector builds_vector_snapshot_f
 - [Specification and roadmap](docs/SPEC.md)
 - [Phase 3 CPU vs. CUDA benchmarks](docs/BENCHMARKS.md)
 - [Phase 4 retrieval experiments](docs/EXPERIMENTS.md)
+- [Isolated Cargo evaluation](docs/SPEC.md#isolated-cargo-evaluation) (pilot and [harder multi-fact tier](docs/SPEC.md#harder-multi-fact-tier))
 - [Glossary](docs/CONTEXT.md)
 
 ## Test corpora

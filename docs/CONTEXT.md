@@ -54,6 +54,10 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Evidence span** is a passage marked in a specific document revision for evaluating a question. Its location stays fixed when chunk boundaries change. Hybrid evaluation tracks which labeled spans are covered before and after packing.
 
+**Required fact** is one part of an answer in the [isolated evaluation](SPEC.md#isolated-cargo-evaluation). Any listed passage can supply it. One passage can supply several facts.
+
+**Coverage-aware merge** combines independent subquery rankings for a fixed slot budget by first picking one unseen hit covering each subquery (skipping subqueries already represented by a selected hit in their own top 5), then filling remaining slots round-robin.
+
 **Unanswerable question** is a question whose answer is absent from the searchable material in the selected workspace.
 
 **Min-max convex fusion** normalizes each retriever's returned scores to `[0, 1]` using its own min and max (mapping single-item or constant lists to `1.0` and missing hits to `0.0`), then combines them as `alpha * norm(bm25) + (1 - alpha) * norm(vector)` (default `alpha = 0.5`).

@@ -240,6 +240,8 @@ flowchart LR
     Metrics --> Out["Text / JSON report + latency & duplicate_slots"]
 ```
 
+The [isolated Cargo evaluation](SPEC.md#isolated-cargo-evaluation) and its [harder multi-fact tier](SPEC.md#harder-multi-fact-tier) build temporary indexes and read raw rankings from this same JSON report. Their Python runners score required facts (and merge arms in the hard tier) separately from the CLI’s span metrics.
+
 ## 5. Planned architecture (Phases 5–6)
 
 These components are specified in [SPEC.md](SPEC.md) but not yet implemented:

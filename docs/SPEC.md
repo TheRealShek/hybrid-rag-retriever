@@ -238,6 +238,33 @@ Hybrid evaluation records the fused list and scores it again after packing with 
 
 Verify tenant isolation with competing high-ranking passages from another tenant. Search during updates and interrupt ingestion before publication. Check that every result belongs to one complete version and that recovery preserves the last successful version. Test unchanged runs, edits and deletions against the ingestion table above.
 
+### Isolated Cargo evaluation
+
+The [runner](../evals/isolated/run.py) copies 13 tracked Cargo and Rust Book documents into a temporary directory under `.hrr/`. They have no evidence labels in the main benchmark, though its index includes them. This is a diagnostic set, not an unseen test. After the README’s BGE and Nemotron setup, run from the repository root:
+
+```sh
+source "${XDG_DATA_HOME:-$HOME/.local/share}/hrr/env.sh"
+cargo build --locked --release --features embeddings
+python3 evals/isolated/run.py --chunks
+python3 evals/isolated/run.py
+```
+
+Each [question pair](../evals/isolated/questions.jsonl) asks for the same facts with technical terms and in everyday language. The 53 passages are numbered from 1 by filename and starting byte. Judge each passage by what it states or demonstrates, including examples and diagrams. If a valid alternative is missed, add its number to the fact and rerun every method. A change to the indexed revisions or ranges stops the runner until the passages are judged again.
+
+For each wording, score 12 questions on the first five raw results, after reranking for hybrid and before packing. A fact counts once when any listed chunk appears. For example, chunk 44 covers the integration test folder, while 42 or 43 covers both folders for the layout question. Complete@5 counts fully answered questions. Coverage@5 averages the fraction of required facts found per question. Completion MRR@5 averages the reciprocal of the first rank covering all facts, with zero for incomplete answers. The unanswerable pair shows retrieved IDs and top scores separately because retrieval has no abstention threshold. Compare scores only within a mode. BM25 scores, vector similarities and reranker logits use different scales.
+
+#### Harder multi-fact tier
+
+The [hard-tier runner](../evals/isolated/hard.py) extends the pilot corpus with 9 overlapping Cargo and Rust Book docs (22 tracked documents, 188 numbered passages, pinned by SHA-256) and evaluates 14 new multi-fact questions in [hard_questions.jsonl](../evals/isolated/hard_questions.jsonl): 12 fully answerable (3–5 required facts with distractors, unequal clauses, and alternative/combined answers) and 2 partially answerable (scored separately so absent facts do not distort the fully answerable denominator).
+
+```sh
+source "${XDG_DATA_HOME:-$HOME/.local/share}/hrr/env.sh"
+python3 -B evals/isolated/hard.py --chunks
+python3 -B evals/isolated/hard.py --device auto
+```
+
+In a single batched `hrr eval` run (`candidate_limit = 50`, `result_limit = 50`), it verifies every requested mode succeeded (`status == "ok"`) and compares four arms over the same five raw slots per retriever mode (`bm25`, `vector`, `hybrid` with Nemotron reranking): `original` (full question baseline), `subquery_rrf` (RRF `k = 60`, depth 50 over independent subquery lists), `subquery_rrf_depth5` (RRF `k = 60`, depth 5 sensitivity check over the same lists), and `subquery_coverage` (two-phase coverage-aware merge that first ensures each subquery has a hit from its own top 5, then fills remaining slots round-robin). Subqueries carry validated `extractive_query_only` provenance using only original question words plus grammar, with no answer hints or labels. Reviewable artifacts (`passages.txt`, `results.json` with per-query raw ranks and `questions_sha256`, and `summary.md`) are written under `.hrr/isolated-hard/`.
+
 ### Acceptance checks
 
 - Require zero out-of-scope results or citations, zero budget overruns and zero duplicate credit for span recall on the fixtures. Check tied scores, empty indexes, unknown scopes, long headings, Unicode boundaries and code longer than a chunk.
