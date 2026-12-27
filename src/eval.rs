@@ -71,6 +71,8 @@ pub struct EvalConfig {
     #[serde(default)]
     pub bm25_preserve_negations: Option<bool>,
     #[serde(default)]
+    pub bm25_heading_weight: Option<f32>,
+    #[serde(default)]
     pub bm25_multi_intent_split: Option<bool>,
     #[serde(default)]
     pub bm25_xquad_lambda: Option<f32>,
@@ -121,6 +123,9 @@ impl EvalConfig {
         }
         if let Some(preserve) = self.bm25_preserve_negations {
             options.preserve_negations = preserve;
+        }
+        if let Some(heading_weight) = self.bm25_heading_weight {
+            options.heading_weight = heading_weight;
         }
         if let Some(split) = self.bm25_multi_intent_split {
             options.multi_intent_split = split;
@@ -174,11 +179,25 @@ impl EvalConfig {
                 self.split
             )));
         }
+        if let Some(weight) = self.bm25_heading_weight
+            && (!weight.is_finite() || weight < 0.0)
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_heading_weight must be a finite nonnegative number".into(),
+            ));
+        }
         if let Some(weight) = self.bm25_function_word_weight
             && (!weight.is_finite() || !(0.0..=1.0).contains(&weight))
         {
             return Err(EvalError::InvalidInput(
                 "bm25_function_word_weight must be a finite number in 0.0..=1.0".into(),
+            ));
+        }
+        if let Some(weight) = self.bm25_heading_weight
+            && (!weight.is_finite() || weight < 0.0)
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_heading_weight must be a finite nonnegative number".into(),
             ));
         }
         if let Some(lambda) = self.bm25_xquad_lambda

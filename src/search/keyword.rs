@@ -42,8 +42,10 @@ pub const SIMPLE_LOWER_TOKENIZER: &str = "simple_lower";
 
 const WRITER_HEAP_BYTES: usize = 50_000_000;
 const FINGERPRINT_FILE: &str = "corpus.blake3";
-const INDEX_FORMAT_PREFIX: &str = "2:";
+const INDEX_FORMAT_PREFIX: &str = "3:";
 const SEARCH_LABEL_WEIGHT: Score = 0.25;
+/// Default BM25 boost applied to the separate `heading_context` field.
+pub const DEFAULT_HEADING_CONTEXT_WEIGHT: Score = 0.75;
 const LOCK_FILE: &str = "keyword-index.lock";
 
 /// One chunk record to insert into a [`KeywordIndex`].
@@ -97,6 +99,8 @@ pub struct KeywordSearchOptions {
     pub function_word_weight: f32,
     /// When `true`, keep negation words (`no`, `not`) at weight `1.0`.
     pub preserve_negations: bool,
+    /// Boost applied to matches in the separate `heading_context` field (`0.0` disables it).
+    pub heading_weight: f32,
     /// When `true`, split clearly separable multi-intent queries and merge with
     /// xQuAD-inspired greedy selection anchored on the original query.
     pub multi_intent_split: bool,
@@ -113,22 +117,24 @@ pub const DEFAULT_XQUAD_LAMBDA: f32 = 0.7;
 pub const DEFAULT_XQUAD_GAMMA: f32 = 0.8;
 
 impl KeywordSearchOptions {
-    /// Unweighted original Tantivy BM25 (no function-word downweighting, no splitting).
+    /// Unweighted single-query Tantivy BM25 (no function-word downweighting, no splitting).
     pub const fn baseline() -> Self {
         Self {
             function_word_weight: 1.0,
             preserve_negations: false,
+            heading_weight: DEFAULT_HEADING_CONTEXT_WEIGHT,
             multi_intent_split: false,
             xquad_lambda: DEFAULT_XQUAD_LAMBDA,
             xquad_gamma: DEFAULT_XQUAD_GAMMA,
         }
     }
 
-    /// Query-time function-word weighting (`0.3`) without query splitting.
+    /// Query-time function-word weighting without query splitting.
     pub const fn weighted(function_word_weight: f32, preserve_negations: bool) -> Self {
         Self {
             function_word_weight,
             preserve_negations,
+            heading_weight: DEFAULT_HEADING_CONTEXT_WEIGHT,
             multi_intent_split: false,
             xquad_lambda: DEFAULT_XQUAD_LAMBDA,
             xquad_gamma: DEFAULT_XQUAD_GAMMA,
@@ -145,6 +151,7 @@ impl KeywordSearchOptions {
         Self {
             function_word_weight,
             preserve_negations,
+            heading_weight: DEFAULT_HEADING_CONTEXT_WEIGHT,
             multi_intent_split: true,
             xquad_lambda,
             xquad_gamma,
@@ -154,12 +161,7 @@ impl KeywordSearchOptions {
 
 impl Default for KeywordSearchOptions {
     fn default() -> Self {
-        Self::weighted_split(
-            DEFAULT_FUNCTION_WORD_WEIGHT,
-            false,
-            DEFAULT_XQUAD_LAMBDA,
-            DEFAULT_XQUAD_GAMMA,
-        )
+        Self::weighted_split(1.0, false, DEFAULT_XQUAD_LAMBDA, DEFAULT_XQUAD_GAMMA)
     }
 }
 
@@ -169,10 +171,12 @@ pub struct KeywordTermExplanation {
     pub term: String,
     /// Query-time BM25 weight multiplier applied to this term (`1.0` for content terms).
     pub weight: f32,
-    /// Sum of `index_text_score` and `search_label_score` from the real scorer.
+    /// Sum of `index_text_score`, `heading_context_score`, and `search_label_score`.
     pub contribution: f32,
-    /// Exact BM25 contribution from the combined `index_text` field (`0.0` if absent).
+    /// Exact BM25 contribution from the `index_text` body field (`0.0` if absent).
     pub index_text_score: f32,
+    /// Exact boosted BM25 contribution from `heading_context` (`0.0` if absent or unused).
+    pub heading_context_score: f32,
     /// Exact boosted BM25 contribution from `search_label` (`0.0` if absent or unused).
     pub search_label_score: f32,
 }
@@ -213,6 +217,8 @@ pub struct KeywordSearchExplanation {
     pub xquad_lambda: Option<f32>,
     /// xQuAD gamma used when `score_kind == "xquad_merged"`.
     pub xquad_gamma: Option<f32>,
+    /// Boost applied to `heading_context` matches (`None` if the index schema lacks that field).
+    pub heading_context_weight: Option<f32>,
     /// Boost applied to `search_label` matches (`None` if the index schema lacks that field).
     pub search_label_weight: Option<f32>,
     pub hits: Vec<KeywordHitExplanation>,
@@ -270,6 +276,7 @@ struct KeywordSchema {
     heading_path_json: Field,
     token_count: Field,
     index_text: Field,
+    heading_context: Option<Field>,
     search_label: Option<Field>,
 }
 
@@ -293,6 +300,7 @@ impl KeywordSchema {
             .set_index_option(IndexRecordOption::WithFreqs);
         let text_options = TextOptions::default().set_indexing_options(text_indexing);
         let index_text = builder.add_text_field("index_text", text_options.clone());
+        let heading_context = builder.add_text_field("heading_context", text_options.clone());
         let search_label = builder.add_text_field("search_label", text_options);
 
         let fields = Self {
@@ -306,6 +314,7 @@ impl KeywordSchema {
             heading_path_json,
             token_count,
             index_text,
+            heading_context: Some(heading_context),
             search_label: Some(search_label),
         };
         (builder.build(), fields)
@@ -329,13 +338,21 @@ impl KeywordSchema {
             heading_path_json: field("heading_path_json")?,
             token_count: field("token_count")?,
             index_text: field("index_text")?,
+            heading_context: schema
+                .get_field("heading_context")
+                .ok(),
             search_label: schema
                 .get_field("search_label")
                 .ok(),
         })
     }
 
-    fn to_document(self, entry: &KeywordDocument<'_>, search_label: &str) -> TantivyDocument {
+    fn to_document(
+        self,
+        entry: &KeywordDocument<'_>,
+        heading_context: &str,
+        search_label: &str,
+    ) -> TantivyDocument {
         let mut document = TantivyDocument::default();
         document.add_text(self.tenant_id, entry.tenant_id);
         document.add_text(self.source_id, entry.source_id);
@@ -357,6 +374,12 @@ impl KeywordSchema {
         document.add_text(self.heading_path_json, entry.heading_path_json);
         document.add_u64(self.token_count, entry.token_count as u64);
         document.add_text(self.index_text, entry.index_text);
+        if let Some(field) = self
+            .heading_context
+            .filter(|_| !heading_context.is_empty())
+        {
+            document.add_text(field, heading_context);
+        }
         if let Some(field) = self
             .search_label
             .filter(|_| !search_label.is_empty())
@@ -436,7 +459,7 @@ impl KeywordIndex {
 
         let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
         for entry in documents {
-            writer.add_document(fields.to_document(entry, ""))?;
+            writer.add_document(fields.to_document(entry, "", ""))?;
         }
         writer.commit()?;
         drop(writer);
@@ -880,6 +903,7 @@ impl KeywordIndex {
             subqueries,
             xquad_lambda: Some(options.xquad_lambda),
             xquad_gamma: Some(options.xquad_gamma),
+            heading_context_weight: anchor_explain.heading_context_weight,
             search_label_weight: anchor_explain.search_label_weight,
             hits: explained_hits,
         })
@@ -895,6 +919,11 @@ impl KeywordIndex {
     ) -> Result<KeywordSearchExplanation, KeywordError> {
         let (terms, term_weights, ranked, searcher) =
             self.execute_search(query, tenant_id, sources, limit, options)?;
+        let heading_context_weight = self
+            .fields
+            .heading_context
+            .filter(|_| options.heading_weight > 0.0)
+            .map(|_| options.heading_weight);
         let search_label_weight = self
             .fields
             .search_label
@@ -913,6 +942,7 @@ impl KeywordIndex {
                 subqueries: Vec::new(),
                 xquad_lambda: None,
                 xquad_gamma: None,
+                heading_context_weight,
                 search_label_weight,
                 hits: Vec::new(),
             });
@@ -920,6 +950,7 @@ impl KeywordIndex {
 
         let scoring = EnableScoring::enabled_from_searcher(&searcher);
         let mut body_weights = Vec::with_capacity(terms.len());
+        let mut heading_weights = Vec::with_capacity(terms.len());
         let mut label_weights = Vec::with_capacity(terms.len());
         for (term_text, &weight) in terms
             .iter()
@@ -935,6 +966,23 @@ impl KeywordIndex {
                 Some(query.weight(scoring)?)
             } else {
                 None
+            };
+            let heading_weight = match self
+                .fields
+                .heading_context
+            {
+                Some(field) if weight > 0.0 && options.heading_weight > 0.0 => {
+                    let heading_term = Term::from_field_text(field, term_text);
+                    if searcher.doc_freq(&heading_term)? > 0 {
+                        Some(
+                            boosted_term_query(heading_term, options.heading_weight * weight)
+                                .weight(scoring)?,
+                        )
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
             };
             let label_weight = match self
                 .fields
@@ -954,6 +1002,7 @@ impl KeywordIndex {
                 _ => None,
             };
             body_weights.push(body_weight);
+            heading_weights.push(heading_weight);
             label_weights.push(label_weight);
         }
 
@@ -969,12 +1018,20 @@ impl KeywordIndex {
             {
                 let mut matched = false;
                 let mut index_text_score = 0.0f32;
+                let mut heading_context_score = 0.0f32;
                 let mut search_label_score = 0.0f32;
 
                 if let Some(weight) = &body_weights[index] {
                     let mut scorer = weight.scorer(segment_reader, 1.0)?;
                     if let Some(score) = score_doc(&mut *scorer, address.doc_id) {
                         index_text_score = score;
+                        matched = true;
+                    }
+                }
+                if let Some(weight) = &heading_weights[index] {
+                    let mut scorer = weight.scorer(segment_reader, 1.0)?;
+                    if let Some(score) = score_doc(&mut *scorer, address.doc_id) {
+                        heading_context_score = score;
                         matched = true;
                     }
                 }
@@ -990,8 +1047,9 @@ impl KeywordIndex {
                     matched_terms.push(KeywordTermExplanation {
                         term: term_text.clone(),
                         weight: term_weights[index],
-                        contribution: index_text_score + search_label_score,
+                        contribution: index_text_score + heading_context_score + search_label_score,
                         index_text_score,
+                        heading_context_score,
                         search_label_score,
                     });
                 } else {
@@ -1025,6 +1083,7 @@ impl KeywordIndex {
             subqueries: Vec::new(),
             xquad_lambda: None,
             xquad_gamma: None,
+            heading_context_weight,
             search_label_weight,
             hits: explained_hits,
         })
@@ -1095,23 +1154,34 @@ impl KeywordIndex {
             self.fields
                 .index_text,
         );
-        let text_query = if let Some(field) = self
+        let mut text_clauses: Vec<(Occur, Box<dyn Query>)> =
+            vec![(Occur::Should, Box::new(body_query))];
+        if let Some(field) = self
+            .fields
+            .heading_context
+            .filter(|_| options.heading_weight > 0.0)
+        {
+            text_clauses.push((
+                Occur::Should,
+                Box::new(BoostQuery::new(
+                    Box::new(field_query(field)),
+                    options.heading_weight,
+                )),
+            ));
+        }
+        if let Some(field) = self
             .fields
             .search_label
         {
-            BooleanQuery::new(vec![
-                (Occur::Should, Box::new(body_query)),
-                (
-                    Occur::Should,
-                    Box::new(BoostQuery::new(
-                        Box::new(field_query(field)),
-                        SEARCH_LABEL_WEIGHT,
-                    )),
-                ),
-            ])
-        } else {
-            body_query
-        };
+            text_clauses.push((
+                Occur::Should,
+                Box::new(BoostQuery::new(
+                    Box::new(field_query(field)),
+                    SEARCH_LABEL_WEIGHT,
+                )),
+            ));
+        }
+        let text_query = BooleanQuery::new(text_clauses);
 
         let tenant_term = Term::from_field_text(
             self.fields
@@ -1305,7 +1375,7 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
                 &chunk.keyword_input_hash,
             );
             let index_text = assemble_index_text(
-                &headings,
+                "",
                 chunk
                     .code_language
                     .as_deref(),
@@ -1324,6 +1394,7 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
                     token_count: chunk.token_count,
                     index_text: &index_text,
                 },
+                &headings,
                 search_label,
             ))?;
             Ok(())
@@ -1460,6 +1531,15 @@ fn validate_options(options: &KeywordSearchOptions) -> Result<(), KeywordError> 
     {
         return Err(KeywordError::InvalidInput(
             "function_word_weight must be a finite number in 0.0..=1.0".into(),
+        ));
+    }
+    if !options
+        .heading_weight
+        .is_finite()
+        || options.heading_weight < 0.0
+    {
+        return Err(KeywordError::InvalidInput(
+            "heading_weight must be a finite nonnegative number".into(),
         ));
     }
     if !options

@@ -163,14 +163,7 @@ impl ReferenceBm25 {
         sources: Option<&[&str]>,
         limit: usize,
     ) -> Vec<Bm25Hit> {
-        self.search_with_function_word_weight(
-            query,
-            tenant_id,
-            sources,
-            limit,
-            DEFAULT_FUNCTION_WORD_WEIGHT,
-            false,
-        )
+        self.search_with_function_word_weight(query, tenant_id, sources, limit, 1.0, false)
     }
 
     /// Score eligible documents using an explicit query-time multiplier for generic English

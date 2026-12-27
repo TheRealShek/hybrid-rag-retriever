@@ -276,9 +276,11 @@ pub(super) fn write_explained_search_results(
                             "weight": term.weight,
                             "contribution": term.contribution,
                             "index_text_score": term.index_text_score,
+                            "heading_context_score": term.heading_context_score,
                             "search_label_score": term.search_label_score,
                             "in_body": term.index_text_score > 0.0 && presence.body.contains(&term.term),
-                            "in_heading_context": term.index_text_score > 0.0 && presence.heading_context.contains(&term.term),
+                            "in_heading_context": term.heading_context_score > 0.0
+                                || (term.index_text_score > 0.0 && presence.heading_context.contains(&term.term)),
                             "in_code_language": term.index_text_score > 0.0 && presence.code_language.contains(&term.term),
                         })
                     })
@@ -333,6 +335,7 @@ pub(super) fn write_explained_search_results(
             "function_word_weight": explanation.function_word_weight,
             "score_kind": explanation.score_kind,
             "subqueries": explanation.subqueries,
+            "heading_context_weight": explanation.heading_context_weight,
             "search_label_weight": explanation.search_label_weight,
         });
         if let Some(lambda) = explanation.xquad_lambda {
@@ -498,6 +501,9 @@ fn format_matched_term(term: &KeywordTermExplanation, presence: &TermPresence) -
         } else {
             sources.join("+")
         };
+        if term.heading_context_score > 0.0 {
+            parts.push(format!("heading +{:.4}", term.heading_context_score));
+        }
         if term.search_label_score > 0.0 {
             parts.push(format!(
                 "index_text +{:.4} [{source_label}]",
@@ -506,6 +512,12 @@ fn format_matched_term(term: &KeywordTermExplanation, presence: &TermPresence) -
         } else {
             parts.push(source_label);
         }
+    }
+    if term.heading_context_score > 0.0 {
+        parts.push(format!(
+            "heading_context +{:.4}",
+            term.heading_context_score
+        ));
     }
     if term.search_label_score > 0.0 {
         if term.index_text_score > 0.0 {

@@ -605,16 +605,24 @@ fn function_words_downweight_in_natural_queries_but_literal_queries_stay_unmodif
         .unwrap()[0]
         .score;
     let baseline = KeywordSearchOptions::baseline();
+    let weighted = KeywordSearchOptions::weighted(DEFAULT_FUNCTION_WORD_WEIGHT, false);
     for query in [
         "How do I select a workspace?",
         "In Cargo, how can I select a workspace?",
         "HOW SHOULD I select a workspace?",
     ] {
-        let weighted_hits = index
+        // Default keeps all terms at 1.0 (unweighted).
+        let default_hits = index
             .search(query, "ws", None, 2)
             .unwrap();
         let baseline_hits = index
             .search_with_options(query, "ws", None, 2, &baseline)
+            .unwrap();
+        assert_eq!(default_hits, baseline_hits);
+
+        // Opt-in function-word weighting downweights `i` to 0.3 when content terms exist.
+        let weighted_hits = index
+            .search_with_options(query, "ws", None, 2, &weighted)
             .unwrap();
         let weighted_i = weighted_hits
             .iter()
@@ -628,7 +636,7 @@ fn function_words_downweight_in_natural_queries_but_literal_queries_stay_unmodif
         assert!(weighted_i.score < literal);
 
         let explained = index
-            .search_with_explain(query, "ws", None, 2)
+            .search_with_options_and_explain(query, "ws", None, 2, &weighted)
             .unwrap();
         assert_eq!(explained.score_kind, "bm25");
         let explained_i = explained
@@ -648,7 +656,14 @@ fn function_words_downweight_in_natural_queries_but_literal_queries_stay_unmodif
         );
         assert!((explained_i.matched_terms[0].contribution - weighted_i.score).abs() < 1e-5);
 
-        let expected = reference.search(query, "ws", None, 2);
+        let expected = reference.search_with_function_word_weight(
+            query,
+            "ws",
+            None,
+            2,
+            DEFAULT_FUNCTION_WORD_WEIGHT,
+            false,
+        );
         let expected_i = expected
             .iter()
             .find(|hit| hit.document_index == 0)
@@ -659,7 +674,7 @@ fn function_words_downweight_in_natural_queries_but_literal_queries_stay_unmodif
     for query in ["i", "how_do_i", "How do I print `i`?"] {
         assert_eq!(
             index
-                .search(query, "ws", None, 2)
+                .search_with_options(query, "ws", None, 2, &weighted)
                 .unwrap()[0]
                 .score,
             literal
