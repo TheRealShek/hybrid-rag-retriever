@@ -105,47 +105,50 @@ Each data directory binds one incompatible indexing configuration (via `corpus_s
 
 ### 4.1 Ingestion (Phase 1)
 
-Ingestion imports one `(tenant, source, root)` in a single SQLite transaction. It compares each file's BLAKE3 revision and the versioned chunking config hash before re-parsing, so unchanged runs skip chunking work. Per-file read, UTF-8, or chunking errors retain any prior revision. If a file changes mid-read or the source root moves, the transaction rolls back.
+Ingestion imports one `(tenant, source, root)` in a single `Immediate` SQLite transaction. One coordinator thread scans and sorts relative paths, reads bounded batches (64 files or 16 MiB), and compares each file's BLAKE3 revision and versioned chunking config hash before dispatching any work, so unchanged documents skip parsing and tokenization entirely. Changed files run through a bounded worker pool (up to 8 threads sharing one immutable `tokenizers::Tokenizer`, with no nested parallelism) that isolates per-file errors. The coordinator writes results in deterministic sorted path order, frees batch buffers before the next batch, verifies the source root still matches, commits SQLite, and rebuilds Tantivy `v3` once afterward. If a file changes mid-read or the source root moves, the transaction rolls back.
 
 ```mermaid
 flowchart TD
-    Scan["Scan source root (sorted .md/.txt, skip symlinks & .git)"] --> Tx["Begin SQLite transaction & bind canonical root"]
-    Tx --> Read["Read file & compare revision + config hash"]
+    Scan["Scan source root (sorted .md/.txt, skip symlinks & .git)"] --> Tx["Begin Immediate SQLite tx & bind canonical root"]
+    Tx --> Batch["Read bounded batch (64 files / 16 MiB)"]
+    Batch --> Check{"Revision + config hash unchanged?"}
 
-    Read -->|Unchanged| Skip["Count unchanged, skip chunking"]
-    Read -->|New or changed| Parse["Parse & chunk (pinned BGE tokenizer)"]
-    Read -->|File error| Retain["Report failure, keep prior revision"]
-    Read -->|Changed mid-read| Abort["Abort & roll back"]
+    Check -->|Yes| Skip["Count unchanged, skip parse/tokenize"]
+    Check -->|No| Pool["Bounded worker pool (shared Tokenizer): parse & section-plan"]
+    Batch -->|File error| Retain["Report failure, keep prior revision"]
+    Batch -->|Changed mid-read| Abort["Abort & roll back"]
 
-    Parse -->|Valid| Context["Apply cached search label if enabled"]
-    Context -->|Valid| Save["Upsert document & replace chunk rows"]
-    Context -->|Missing label or cannot fit| Abort
-    Parse -->|Error| Retain
+    Pool -->|Prepared chunks| Write["Coordinator writes in sorted path order"]
+    Pool -->|Per-file error| Retain
+    Pool -->|Missing/invalid label| Abort
 
-    Skip --> Verify["Verify root still matches"]
-    Save --> Verify
-    Retain --> Verify
-    Verify --> Commit["Commit SQLite transaction"]
+    Skip --> Next{"More batches?"}
+    Write --> Next
+    Retain --> Next
+    Next -->|Yes| Batch
+    Next -->|No| Verify["Verify root still matches & commit tx"]
+    Verify --> Index["Rebuild Tantivy v3 index once"]
 ```
 
 ### 4.2 Parsing and chunking
 
-The parser keeps introductory prose and its following code example as separate byte ranges so the chunker can keep them together when they fit. [scaffolding.rs](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding (complete comments, empty `id` anchors, bare `<dl>`, `</dl>`, `</Listing>` wrappers) so chunks containing only scaffolding are suppressed without altering original document bytes.
+The parser keeps introductory prose, headings, and following code examples as separate byte ranges. [scaffolding.rs](../src/ingest/parsing/scaffolding.rs) identifies leading YAML frontmatter and narrow HTML scaffolding (complete comments, empty `id` anchors, bare `<dl>`, `</dl>`, `</Listing>` wrappers). Scaffolding is filtered *before* section planning, trimmed from chunk edges, and excluded from index text assembly and token budgeting while keeping contiguous original UTF-8 ranges for citations.
 
-Default settings: `512` max tokens (including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
+Default settings: `512` max tokens (`CHUNKER_VERSION = 4`, including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
 
-With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
+With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the deduplicated heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
 
 ```mermaid
 flowchart LR
     Doc["Original Markdown / text"] --> Parse["Parser: title, headings, block ranges, scaffolding"]
-    Parse --> Fit{"Fits token budget (default 512)?"}
-    Fit -->|Yes| Keep["Keep group together"]
-    Fit -->|No| Split["Split at block, sentence, code-line, or token boundary"]
-    Keep --> Chunk["Chunker: recount tokens & BLAKE3 hash inputs"]
-    Split --> Chunk
-    Chunk --> Cite["Citation: revision, full heading path, [start, end)"]
-    Chunk --> Input["Index components: optional label, heading context, original passage"]
+    Parse --> Filter["Pre-plan filter: drop/trim HTML scaffolding"]
+    Filter --> Plan["Section planner: cache prefixes, bundle intro + code + short outro, include local heading in chunk 1"]
+    Plan --> Split{"Oversized block?"}
+    Split -->|No| Batch["Single encode_batch check + overflow repair"]
+    Split -->|Yes| Bal["Balanced split (ceil(tokens / usable_budget)): sentences or blank-lines/lines/UTF-8 tokens"]
+    Bal --> Batch
+    Batch --> Cite["Citation: revision, full heading path, contiguous range"]
+    Batch --> Input["Dedup context prefix (chunk 1 omits local heading) + optional label + passage"]
 ```
 
 ### 4.3 Keyword search (Phase 2)

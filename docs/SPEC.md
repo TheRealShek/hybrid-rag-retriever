@@ -57,7 +57,17 @@ Use [pulldown-cmark’s offset iterator](https://docs.rs/pulldown-cmark/latest/p
 
 Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.from_file.html) with the model’s pinned `tokenizer.json`. Disable automatic truncation. Count each assembled input again after splitting. Use tokenizer offsets on valid UTF-8 boundaries for hard splits. Reserve at most 25% of the chunk limit for context, trimming even the nearest heading if necessary. Avoid repeating the title.
 
-**Current default:** structure-aware chunking with `512` max tokens (including title, heading path, and special tokens), `0` overlap, and heading context indexed for both BM25 and vectors (pass `--no-keyword-context` for body-only BM25). Legacy data directories created without `corpus_settings` also default to `keyword_context = true`. Historical ablation comparisons (including the earlier `256`-token + both-index baseline and Phase 4's vector-only heading-context ablation) live in [EXPERIMENTS.md](EXPERIMENTS.md).
+**Current default:** structure-aware, section-planned chunking (`CHUNKER_VERSION = 4`) with `512` max tokens (including title, heading path, and special tokens), `0` overlap, and heading context indexed for both BM25 and vectors (pass `--no-keyword-context` for body-only BM25). Legacy data directories created without `corpus_settings` also default to `keyword_context = true`. Historical ablation comparisons (including the earlier `256`-token + both-index baseline and Phase 4's vector-only heading-context ablation) live in [EXPERIMENTS.md](EXPERIMENTS.md).
+
+Section planning runs per heading/rule-delimited section after filtering parser-confirmed HTML scaffolding spans (edge-trimmed from contiguous citation ranges and excluded from index text assembly and token budgeting):
+
+- Context prefixes are cached per `heading_path` and capped at 25% of `max_tokens`.
+- Fitting code blocks are bundled with their immediately preceding intro paragraph and an optional short following explanation (without stealing the next fitting code block's intro), including inside oversized lists and blockquotes.
+- When possible, chunk 1 includes the literal local heading bytes inside its body range and deduplicates that local heading from `context_prefix` (keeping ancestor headings only, and omitting the document title when it matches the local H1) so neither BM25 `v3` `heading_context` nor vector prefixes double-score the heading. Subsequent chunks receive the full heading path.
+- Oversized prose and code blocks split around balanced `ceil(tokens / usable_budget)` targets (sentence boundaries for prose; blank-line breaks, then line boundaries, then UTF-8-safe token offsets for code, keeping opening fences on fragment 1, `code_language` labels on continuations, and rebalancing closing-fence tails).
+- A single `encode_batch` pass verifies every assembled input (including context, language labels, and special tokens) and repairs any non-additive boundary-merge overflow so the `max_tokens` ceiling is never exceeded.
+
+Ingestion scans and sorts relative paths on one coordinator thread, reads bounded batches (up to 64 files or 16 MiB), skips unchanged documents by BLAKE3 revision and config hash before dispatching parse/tokenize work, processes changed files in a bounded worker pool (up to 8 threads sharing one immutable `tokenizers::Tokenizer` with per-file error isolation), writes SQLite in deterministic sorted path order inside one `Immediate` transaction, and frees batch buffers before the next batch. Tantivy `v3` rebuilds once after commit.
 
 When space is tight, preserve the nearest heading first and shorten the rest of the indexed path. Keep the full path for citations.
 
