@@ -41,7 +41,7 @@ pub enum Fusion {
 
 impl Default for Fusion {
     fn default() -> Self {
-        Self::MinMax(MinMaxConvex::default())
+        Self::Rrf(WeightedRrf::default())
     }
 }
 

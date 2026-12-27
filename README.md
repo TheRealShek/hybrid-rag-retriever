@@ -2,7 +2,7 @@
 
 `hrr` is a Rust library and CLI for learning how production retrieval systems find and rank passages from technical docs. It compares BM25 keyword search, BGE exact vector search, and weighted hybrid retrieval with byte-accurate citations. Answer generation is out of scope.
 
-**Status:** Phases 1–4 are complete (ingestion, chunking, Tantivy BM25, BGE embeddings with CPU/CUDA support, min-max convex and weighted RRF hybrid search, Nemotron reranking of the top 20 hybrid candidates, token packing, and evaluation on 150 `human_verified` questions). Phases 5–6 (immutable generations, `hrr sync`, and `axum` serving) are planned.
+**Status:** Phases 1–4 are complete (ingestion, chunking, Tantivy BM25, BGE embeddings with CPU/CUDA support, weighted RRF and optional min-max convex hybrid search, Nemotron reranking of the top 20 hybrid candidates, token packing, and evaluation on 150 `human_verified` questions). Phases 5–6 (immutable generations, `hrr sync`, and `axum` serving) are planned.
 
 ## Quickstart
 
@@ -45,11 +45,11 @@ cargo run --locked --features embeddings -- search "How do I send messages betwe
 # Required once for hybrid search and eval (uv, curl, about 7.5 GB)
 uv run scripts/setup-reranker.py
 
-# Hybrid search defaults to min-max (alpha=0.5) and Nemotron reranking (depth 20)
+# Hybrid search defaults to equal-weight RRF (k=60) and Nemotron reranking (depth 20)
 cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --budget 1024 --explain
 
-# Optional weighted RRF fusion
-cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --fusion rrf --bm25-weight 0.5 --vector-weight 2 --budget 1024 --explain
+# Give BM25 more weight in RRF
+cargo run --locked --features embeddings -- search "How do I send messages between tasks?" --tenant workspace-b --source tokio-docs --mode hybrid --bm25-weight 1 --vector-weight 0.7 --budget 1024 --explain
 
 # Evaluate all three modes (BM25, vector, raw + packed hybrid)
 cargo run --locked --features embeddings -- eval --config experiments/baseline.toml

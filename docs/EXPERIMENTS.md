@@ -1,10 +1,12 @@
 # Retrieval Experiments (Phase 4)
 
-> **Current default & authoritative scores (`human_verified`, 150 questions):** `max_tokens=512`, `overlap=0`, heading context in both BM25 and vectors (`keyword_context=true`), `d=50`, `fusion=minmax`, `alpha=0.5`, `budget=2048` (`corpus_fingerprint=95d1aaaeafdb`, `questions_blake3=82cf9b5a2ad8`, CPU).
+The current RRF default is evaluated in [Sweep 10](#sweep-10-rrf-weights-with-nemotron-reranking).
+
+> **Sweep 8 baseline scores before reranking (`human_verified`, 150 questions):** `max_tokens=512`, `overlap=0`, heading context in both BM25 and vectors (`keyword_context=true`), `d=50`, `fusion=minmax`, `alpha=0.5`, `budget=2048` (`corpus_fingerprint=95d1aaaeafdb`, `questions_blake3=82cf9b5a2ad8`, CPU).
 > - **`dev` (105, `hybrid` raw):** R@5 **`0.7043`**, Hit@5 **`0.7527`**, MRR **`0.5568`**, nDCG@5 **`0.5813`** (0 lost / 0 gained packed)
 > - **`held_out` (45, `hybrid` raw):** R@5 **`0.7051`**, Hit@5 **`0.7436`**, MRR **`0.5151`**, nDCG@5 **`0.5664`** (0 lost / 0 gained packed)
 >
-> See [Sweep 8: Min-max convex fusion vs. RRF](#sweep-8-min-max-convex-fusion-vs-rrf-current-default) for full tables. Earlier sweeps below document the tuning path on previous labels and defaults.
+> See [Sweep 8: Min-max convex fusion vs. RRF](#sweep-8-min-max-convex-fusion-vs-rrf) for full tables. Earlier sweeps below document the tuning path on previous labels and defaults.
 
 Controlled, single-knob experiments on the **105-question dev split** (`93` answerable, `12` unanswerable, `~1.08%` per answerable question) from [evals/questions.jsonl](../evals/questions.jsonl), run against the `11,327`-chunk corpus (`experiments/baseline.toml`, `--release --locked --features embeddings --device cuda`, actual placement `cuda+cpu`).
 
@@ -253,7 +255,7 @@ After auditing all 150 draft questions (`llm_draft_verified_offsets` -> `human_v
 - **`nDCG@5` boundary exclusions:** `5` `dev` items (`dev-07, 09, 21, 45, 75`) and `3` `held_out` items (`hold-19, 26, 31`) cross a `512`-token chunk boundary, so `nDCG@5` excludes them (`Recall@5`, `Hit@5`, and `MRR` have zero exclusions).
 - **Packing:** zero spans lost or gained at `budget=2048` on both splits.
 
-## Sweep 8: Min-max convex fusion vs. RRF (current default)
+## Sweep 8: Min-max convex fusion vs. RRF
 
 Evaluated on the latest `kwctx-true-512` corpus (`max_tokens=512`, `keyword_context=true`, `8,000` chunks, `corpus_fingerprint=95d1aaaeafdb`) and `evals/questions.jsonl` (`questions_blake3=82cf9b5a2ad8`, after `882f46b` and `3a964f0` whitespace-gap bridging), `budget=2048`, `device=cpu`.
 
@@ -285,7 +287,7 @@ On the same Sweep 8 corpus and questions, reran the 105 dev queries with CUDA, d
 
 At depth 50, recall improved on 14 questions and declined on six for min-max (+8.06 percentage points). RRF improved on 14 and declined on three (+10.75 points). Exploratory paired 95% bootstrap intervals for the gains were +0.54 to +15.59 points and +4.30 to +17.74 points respectively (20,000 resamples of the 93 answerable questions, NumPy seed 42, percentile intervals, no adjustment for multiple comparisons). These comparisons do not establish a winner between fusion methods.
 
-Timings exclude model loading. ONNX Runtime reported mixed CUDA and CPU placement on the RTX 3060 Laptop. The early runs started with four pairs per batch and GPU load varied. The final min-max depth-50 run used two pairs, longest first, and a 3,840 MiB reranker arena limit. It reproduced the earlier quality metrics without allocation retries. Sampled process VRAM reached 3,244 MiB. Treat timings as indicative. Hybrid search and eval now use min-max with depth 20. This gained 5.91 percentage points of recall over min-max alone and retained higher MRR than depth 50.
+Timings exclude model loading. ONNX Runtime reported mixed CUDA and CPU placement on the RTX 3060 Laptop. The early runs started with four pairs per batch and GPU load varied. The final min-max depth-50 run used two pairs, longest first, and a 3,840 MiB reranker arena limit. It reproduced the earlier quality metrics without allocation retries. Sampled process VRAM reached 3,244 MiB. Treat timings as indicative. This sweep adopted min-max with depth 20. This gained 5.91 percentage points of recall over min-max alone and retained higher MRR than depth 50.
 
 After preparing assets as described in the [README](../README.md), run against the Sweep 8 data directory with its existing vector snapshot. Substitute `rrf` for `minmax` to change fusion. Omit `--rerank-depth` to use depth 20. The fusion-only baselines above were measured before mandatory reranking.
 
@@ -318,3 +320,34 @@ The current BM25 default weights the label field at `0.25` relative to heading a
 | Separate label | 0.50 | 0.6183 / 0.6667 / 0.4879 / 0.5087 | 0.6795 / 0.7179 / 0.5295 / 0.5897 |
 
 At `0.40`, error-code Hit@5 was unchanged on dev (8/9) and held-out (3/4). That weight attained the highest dev Recall@5 and Hit@5 among these runs. On held-out, it ranked evidence earlier on average than combined text but had one fewer question with a top-five hit. The `0.25` weight had the highest held-out MRR and nDCG@5 among the tested weights, with the same top-five hit count as combined text. The CLI reproduced the prototype’s aggregate results at `0.25` on both splits.
+
+## Sweep 10. RRF weights with Nemotron reranking
+
+Compared min-max (`alpha=0.5`), equal RRF, and mirrored BM25 and vector tilts on the 105 development questions (93 answerable). All runs used the same 8,266 labeled chunks, BM25 label-field weight `0.25`, BGE vector snapshot, 50 candidates per retriever, Nemotron depth 20, five results, and a 2,048-token budget. RRF used `k=60`. BGE and Nemotron ran on the RTX 3060 Laptop with mixed CUDA and CPU placement. The held-out split was excluded.
+
+Weights are BM25:vector. Reranked scores are measured before packing. Packed scores are measured on the passages returned within the budget.
+
+| Fusion | Reranked Recall@5 / MRR | Packed Recall@5 | Packed Hit@5 | Packed MRR | Packed nDCG@5 |
+|---|---:|---:|---:|---:|---:|
+| [Min-max 0.5](../experiments/results/eval/20261227T0711Z-b136de3-reranked-rrf-minmax.json) | 0.7634 / 0.6290 | 0.7634 | 75/93 | 0.6185 | 0.6647 |
+| [RRF 1:1](../experiments/results/eval/20261227T0711Z-b136de3-reranked-rrf-equal.json) | 0.7634 / 0.6345 | 0.7634 | 76/93 | 0.6262 | 0.6690 |
+| [RRF 1:0.7](../experiments/results/eval/20261227T0711Z-b136de3-reranked-rrf-bm25.json) | 0.7634 / 0.6362 | 0.7634 | 76/93 | 0.6276 | 0.6698 |
+| [RRF 0.7:1](../experiments/results/eval/20261227T0711Z-b136de3-reranked-rrf-vector.json) | 0.7419 / 0.6152 | 0.7419 | 73/93 | 0.6052 | 0.6480 |
+
+Equal RRF gained two top-five hits and lost one versus min-max. The BM25 tilt preserved every question's packed recall and hit outcome versus equal RRF. Its packed MRR gain came from moving the first relevant passage for `dev-69` from rank 5 to rank 3. Both configurations hit 8/9 error-code and 14/16 identifier questions. The vector tilt lost three hits, including two error-code queries. Packing changed no labeled span coverage in any run.
+
+Keep equal weights as the default. With RRF, `0.5:0.5` expresses the same balance as `1:1` and halves the fusion scores. Use `--bm25-weight 1 --vector-weight 0.7` to opt into the tested BM25 tilt. The results describe this labeled snapshot on development questions.
+
+To reproduce, use the [contextual ingestion setup](SPEC.md#contextual-ingestion), build the vector snapshot, and point `--data-dir` at that directory. Each run record includes its command, corpus and question fingerprints, and per-question scores.
+
+### Lower vector weights
+
+Kept BM25 at `1.0` and lowered the vector weight in two `0.1` steps from `0.7` on the same snapshot. Both steps tied the baseline on packed Recall@5 (`0.7634`), Hit@5 (`76/93`), MRR (`0.62760`), and nDCG@5 (`0.6698`). The tie held per question on all four metrics.
+
+| BM25:vector | MRR before packing | Packed MRR |
+|---|---:|---:|
+| [1:0.7](../experiments/results/eval/20261227T0711Z-b136de3-reranked-rrf-bm25.json) | 0.63616 | 0.62760 |
+| [1:0.6](../experiments/results/eval/20261227T0722Z-b136de3-reranked-rrf-bm25-v0p6.json) | 0.63607 | 0.62760 |
+| [1:0.5](../experiments/results/eval/20261227T0722Z-b136de3-reranked-rrf-bm25-v0p5.json) | 0.63605 | 0.62760 |
+
+The small drops before packing came from two questions whose first relevant passages were already below rank five. The development results give no reason to lower the vector weight further.

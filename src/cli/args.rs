@@ -122,8 +122,8 @@ impl From<DeviceChoice> for hrr::EmbeddingDevice {
 #[cfg(feature = "embeddings")]
 #[derive(Clone, Copy, Default, ValueEnum)]
 pub(crate) enum FusionChoice {
-    Rrf,
     #[default]
+    Rrf,
     Minmax,
 }
 
@@ -136,10 +136,10 @@ pub(crate) struct HybridOptions {
     /// Maximum tokens of joined text in hybrid mode (default 1024).
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=hrr::MAX_CONTEXT_BUDGET as i64))]
     pub(crate) budget: Option<u16>,
-    /// Fusion method for hybrid ranking (default minmax).
+    /// Fusion method for hybrid ranking (default rrf).
     #[arg(long, value_enum)]
     pub(crate) fusion: Option<FusionChoice>,
-    /// BM25 weight in `0.0..=1.0` for `--fusion minmax` (default 0.5; vector gets `1 - alpha`).
+    /// Select min-max fusion and set BM25 weight in `0.0..=1.0` (default 0.5; vector gets `1 - alpha`).
     #[arg(long)]
     pub(crate) alpha: Option<f64>,
     /// BM25 weight for `--fusion rrf` (default 1).
@@ -156,10 +156,20 @@ pub(crate) struct HybridOptions {
 #[cfg(feature = "embeddings")]
 impl HybridOptions {
     pub(crate) fn fusion(&self) -> Result<hrr::Fusion, anyhow::Error> {
-        match self
+        let fusion = self
             .fusion
-            .unwrap_or_default()
-        {
+            .unwrap_or_else(|| {
+                if self
+                    .alpha
+                    .is_some()
+                {
+                    FusionChoice::Minmax
+                } else {
+                    FusionChoice::default()
+                }
+            });
+
+        match fusion {
             FusionChoice::Rrf => {
                 if self
                     .alpha

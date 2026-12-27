@@ -463,9 +463,10 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     assert_eq!(first["text"], passage);
     assert_eq!(first["bm25_rank"], 1);
     assert_eq!(first["vector_rank"], 1);
-    assert_eq!(default_hybrid["fusion"], "minmax");
-    assert_eq!(default_hybrid["alpha"], 0.5);
-    assert_eq!(first["fusion_score"], 1.0);
+    assert_eq!(default_hybrid["fusion"], "rrf");
+    assert_eq!(default_hybrid["bm25_weight"], 1.0);
+    assert_eq!(default_hybrid["vector_weight"], 1.0);
+    assert_eq!(first["fusion_score"], 2.0 / 61.0);
     assert_eq!(first["score"], first["rerank_score"]);
     assert_eq!(default_hybrid["reranker"]["depth"], 20);
     assert!(
@@ -475,17 +476,12 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
             > 0
     );
 
-    let mut rrf = hybrid.to_vec();
-    rrf.extend(["--fusion", "rrf"]);
-    let reciprocal = checked(&rrf);
-    assert_eq!(
-        reciprocal["results"][0]["fusion_score"]
-            .as_f64()
-            .unwrap(),
-        2.0 / 61.0
-    );
-    assert_eq!(reciprocal["bm25_weight"], 1.0);
-    assert_eq!(reciprocal["vector_weight"], 1.0);
+    let mut minmax = hybrid.to_vec();
+    minmax.extend(["--alpha", "0.5"]);
+    let convex = checked(&minmax);
+    assert_eq!(convex["fusion"], "minmax");
+    assert_eq!(convex["alpha"], 0.5);
+    assert_eq!(convex["results"][0]["fusion_score"], 1.0);
 
     assert_eq!(
         first["citations"]
@@ -534,7 +530,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         Some(2)
     );
 
-    let mut weighted = rrf.clone();
+    let mut weighted = hybrid.to_vec();
     weighted.extend(["--bm25-weight", "2", "--vector-weight", "0.5"]);
     let weighted = checked(&weighted);
     assert_eq!(
@@ -550,7 +546,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         assert_eq!(checked(&wrong_scope)["results"], serde_json::json!([]));
     }
 
-    let mut invalid_weights = rrf;
+    let mut invalid_weights = hybrid.to_vec();
     invalid_weights.extend(["--bm25-weight", "0", "--vector-weight", "0"]);
     assert_eq!(
         run(&invalid_weights)
@@ -615,7 +611,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         );
     }
     assert_eq!(report["reranker"]["depth"], 20);
-    assert_eq!(report["hybrid"]["fusion"], "minmax");
+    assert_eq!(report["hybrid"]["fusion"], "rrf");
     assert_eq!(report["hybrid"]["packed"]["mean_hit_at_k"], 1.0);
     assert_eq!(report["hybrid"]["lost_spans"], 0);
     assert_eq!(report["hybrid"]["gained_spans"], 0);
