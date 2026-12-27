@@ -462,6 +462,7 @@ mod tests {
             content_hash: [1u8; 32],
             keyword_input_hash: [2u8; 32],
             vector_input_hash: [3u8; 32],
+            has_scaffolding: false,
         };
         save_document_and_chunks(
             &mut transaction,
@@ -487,6 +488,7 @@ mod tests {
             content_hash: [4u8; 32],
             keyword_input_hash: [5u8; 32],
             vector_input_hash: [6u8; 32],
+            has_scaffolding: false,
         };
         let error = save_document_and_chunks(
             &mut transaction,

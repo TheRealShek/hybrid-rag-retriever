@@ -104,6 +104,7 @@ pub(crate) fn load_chunk_texts_from<'a>(
 /// Original passage text plus indexing metadata for one chunk, loaded only for `--explain`.
 pub(crate) struct ChunkDetail {
     pub(crate) text: String,
+    pub(crate) canonical_text: String,
     #[cfg_attr(not(feature = "embeddings"), allow(dead_code))]
     pub(crate) heading_path_json: String,
     pub(crate) context_prefix: String,
@@ -138,6 +139,7 @@ pub(crate) fn load_chunk_details_from<'a>(
             .size_hint()
             .0,
     );
+    let mut scaffolding_cache = crate::ingest::CachedDocScaffolding::default();
     for location in locations {
         let original: Vec<u8> = document_statement.query_row(
             params![
@@ -150,7 +152,11 @@ pub(crate) fn load_chunk_details_from<'a>(
             ],
             |row| row.get(0),
         )?;
-        let text = chunk_text(&original, &location)?.to_owned();
+        let raw_text = chunk_text(&original, &location)?;
+        let canonical_text = scaffolding_cache
+            .canonical_body(&location, &original, raw_text)
+            .into_owned();
+        let text = raw_text.to_owned();
         let detail = chunk_statement.query_row(
             params![
                 location.tenant_id,
@@ -165,6 +171,7 @@ pub(crate) fn load_chunk_details_from<'a>(
             |row| {
                 Ok(ChunkDetail {
                     text,
+                    canonical_text,
                     heading_path_json: row.get(0)?,
                     context_prefix: row.get(1)?,
                     code_language: row.get(2)?,

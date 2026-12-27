@@ -647,6 +647,7 @@ impl KeywordIndex {
                     detail
                         .code_language
                         .as_deref(),
+                    &detail.canonical_text,
                     &detail.text,
                     detail
                         .document_config_hash
@@ -1375,6 +1376,7 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
                     .code_language
                     .as_deref(),
                 &effective_body,
+                raw_body,
                 chunk
                     .document_config_hash
                     .as_deref(),
@@ -1592,11 +1594,16 @@ fn score_doc(scorer: &mut dyn Scorer, doc_id: DocId) -> Option<f32> {
 
 /// Split stored `context_prefix` into `(heading_context, search_label)` matching how
 /// `build_and_publish_locked` feeds Tantivy's `index_text` and `search_label` fields.
+/// Accepts hashes produced from either `canonical_body` (current) or `raw_body` (legacy
+/// pre-stripping corpora) so rebuilding BM25 on older databases never misclassifies
+/// headings as search labels.
+#[allow(clippy::too_many_arguments)]
 fn split_keyword_context<'a>(
     keyword_context: bool,
     context_prefix: &'a str,
     code_language: Option<&str>,
-    body: &str,
+    canonical_body: &str,
+    raw_body: &str,
     document_config_hash: Option<&[u8]>,
     keyword_input_hash: &[u8],
 ) -> (String, &'a str) {
@@ -1607,11 +1614,14 @@ fn split_keyword_context<'a>(
         return (String::new(), "");
     }
 
-    let full_text = assemble_index_text(context_prefix, code_language, body);
     // Label ingestion hashes the complete text with the base chunker config,
     // while document state records the config enriched with the label cache.
     let has_label = document_config_hash.is_some_and(|config| {
-        hash_length_delimited(&[b"keyword", config, full_text.as_bytes()]) != keyword_input_hash
+        let matches_body = |body: &str| {
+            let full_text = assemble_index_text(context_prefix, code_language, body);
+            hash_length_delimited(&[b"keyword", config, full_text.as_bytes()]) == keyword_input_hash
+        };
+        !matches_body(canonical_body) && (raw_body == canonical_body || !matches_body(raw_body))
     });
     if has_label {
         let (label, headings) = context_prefix

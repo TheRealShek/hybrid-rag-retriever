@@ -53,23 +53,39 @@ pub struct Chunk {
     pub keyword_input_hash: [u8; 32],
     /// Length-delimited BLAKE3 hash of the versioned vector indexing input.
     pub vector_input_hash: [u8; 32],
+    /// True when `range` overlaps parser-confirmed HTML scaffolding that was excluded
+    /// from `token_count` and input hashes (always `false` for plain text).
+    pub(crate) has_scaffolding: bool,
 }
 
 impl Chunk {
-    /// Assemble the index text corresponding to this chunk for the same original document
-    /// passed to [`Chunker::chunk_document`].
+    /// Assemble the canonical index text corresponding to this chunk for the same
+    /// original document passed to [`Chunker::chunk_document`], omitting parser-confirmed
+    /// HTML scaffolding spans only when this chunk contained them so the result matches
+    /// `token_count` and input hashes while keeping plain-text literals intact.
     ///
     /// # Panics
     ///
     /// Panics if `self.range` is out of bounds or not on UTF-8 character boundaries in `source`.
     pub fn index_text(&self, source: &str) -> String {
+        let raw = &source[self
+            .range
+            .clone()];
+        let body = if self.has_scaffolding {
+            let parsed = super::parsing::parse_document(
+                source,
+                "",
+                super::parsing::DocumentFormat::Markdown,
+            );
+            strip_scaffolding(source, &self.range, &parsed.html_scaffolding_spans)
+        } else {
+            Cow::Borrowed(raw)
+        };
         assemble_index_text(
             &self.context_prefix,
             self.code_language
                 .as_deref(),
-            &source[self
-                .range
-                .clone()],
+            &body,
         )
     }
 }
@@ -324,7 +340,17 @@ impl Chunker {
         let mut chunks = self.finalize_drafts_batch(source, drafts, scaffolding_spans)?;
 
         if self.overlap_tokens > 0 {
-            self.apply_overlap(source, &mut chunks, scaffolding_spans)?;
+            let code_ranges: Vec<Range<usize>> = document
+                .blocks
+                .iter()
+                .filter(|block| matches!(block.kind, BlockKind::Code { .. }))
+                .map(|block| {
+                    block
+                        .range
+                        .clone()
+                })
+                .collect();
+            self.apply_overlap(source, &mut chunks, &code_ranges, scaffolding_spans)?;
         }
 
         Ok(chunks)
@@ -336,6 +362,7 @@ impl Chunker {
         &self,
         source: &str,
         chunks: &mut [Chunk],
+        code_ranges: &[Range<usize>],
         scaffolding_spans: &[Range<usize>],
     ) -> Result<(), ChunkError> {
         if chunks.len() < 2 {
@@ -349,19 +376,30 @@ impl Chunker {
                     .clone()
             })
             .collect();
+        let overlaps_code = |range: &Range<usize>| {
+            code_ranges
+                .iter()
+                .any(|code| code.start < range.end && range.start < code.end)
+        };
         for index in 1..chunks.len() {
             let prev = &originals[index - 1];
             let prev_is_code = chunks[index - 1]
                 .code_language
-                .is_some();
+                .is_some()
+                || overlaps_code(prev)
+                || contains_code_fence(&source[prev.clone()]);
             let same_heading = chunks[index - 1].heading_path == chunks[index].heading_path;
             let curr = &mut chunks[index];
-            if prev_is_code
-                || curr
-                    .code_language
-                    .is_some()
-                || !same_heading
-            {
+            let curr_is_code = curr
+                .code_language
+                .is_some()
+                || overlaps_code(&curr.range)
+                || contains_code_fence(
+                    &source[curr
+                        .range
+                        .clone()],
+                );
+            if prev_is_code || curr_is_code || !same_heading {
                 continue;
             }
             if prev.end
@@ -2085,6 +2123,20 @@ impl Chunker {
         let vector_input_hash =
             hash_length_delimited(&[b"vector", &self.config_hash, index_text.as_bytes()]);
 
+        let has_scaffolding = !scaffolding_spans.is_empty()
+            && scaffolding_spans
+                .iter()
+                .any(|span| {
+                    span.start
+                        < draft
+                            .range
+                            .end
+                        && draft
+                            .range
+                            .start
+                            < span.end
+                });
+
         Chunk {
             range: draft.range,
             heading_path: draft.heading_path,
@@ -2094,6 +2146,7 @@ impl Chunker {
             content_hash,
             keyword_input_hash,
             vector_input_hash,
+            has_scaffolding,
         }
     }
 
@@ -2466,12 +2519,30 @@ fn expand_container_units(
                         est_tokens: usize::MAX,
                     });
                 }
+                let between = trim_scaffolding_edges(
+                    source,
+                    intro.end..code_trimmed.start,
+                    scaffolding_spans,
+                );
+                let has_intervening_content =
+                    !between.is_empty() && !is_structural_only_gap(&source[between.clone()]);
                 let intro_range =
                     trim_scaffolding_edges(source, intro_start..intro.end, scaffolding_spans);
                 if !intro_range.is_empty() {
                     units.push(PlannedUnit {
                         range: intro_range,
-                        kind: UnitKind::Paragraph,
+                        kind: if has_intervening_content {
+                            UnitKind::Prose
+                        } else {
+                            UnitKind::Paragraph
+                        },
+                        est_tokens: usize::MAX,
+                    });
+                }
+                if has_intervening_content {
+                    units.push(PlannedUnit {
+                        range: between,
+                        kind: UnitKind::Prose,
                         est_tokens: usize::MAX,
                     });
                 }
@@ -3029,6 +3100,13 @@ fn is_closing_fence_tail(text: &str) -> bool {
     }
 
     saw_fence
+}
+
+/// True when `text` contains any fenced code block opener/closer line (3+ backticks or
+/// tildes after optional blockquote prefixes) so prose overlap never crosses code fences.
+fn contains_code_fence(text: &str) -> bool {
+    text.lines()
+        .any(is_opening_fence_line)
 }
 
 /// True when `line` starts a fenced code block opener (3+ backticks or tildes,

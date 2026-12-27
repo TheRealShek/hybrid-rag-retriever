@@ -1383,3 +1383,147 @@ fn long_html_comment_stays_out_of_canonical_text_and_rule_marker_survives_tight_
         "r[attributes.eof]"
     );
 }
+
+#[test]
+fn deep_audit_regressions_nested_heading_index_text_explain_and_overlap() {
+    // 1. Nested heading between a paragraph and code inside an oversized blockquote
+    // must never be silently dropped.
+    let long_para = "Background explanation inside a blockquote. ".repeat(14);
+    let blockquote =
+        format!("> {long_para}\n>\n> ## Important\n>\n> ```rust\n> let keep_me = 1;\n> ```\n");
+    let bq_chunks = default_chunker(80)
+        .chunk_document(
+            &blockquote,
+            &parse_document(&blockquote, "bq.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(
+        bq_chunks
+            .iter()
+            .any(|chunk| blockquote[chunk
+                .range
+                .clone()]
+            .contains("## Important")),
+        "nested heading between paragraph and code must be preserved"
+    );
+
+    // 2 & 3. Chunk::index_text omits hidden HTML scaffolding (matching token_count), and
+    // BM25 load_explain_context reports has_search_label=false with heading_context intact.
+    let long_comment = format!("<!-- {} -->", "hidden scaffolding note ".repeat(40));
+    let scaff_doc =
+        format!("# Anchors\n\nIntro line:\n\n{long_comment}\n\n```rust\nlet x = 1;\n```\n");
+    let chunker = default_chunker(64);
+    let scaff_chunks = chunker
+        .chunk_document(
+            &scaff_doc,
+            &parse_document(&scaff_doc, "anchors.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(scaff_chunks.len(), 1);
+    let rendered = scaff_chunks[0].index_text(&scaff_doc);
+    assert!(!rendered.contains("hidden scaffolding note"));
+    assert_eq!(
+        chunker
+            .count_tokens(&rendered, true)
+            .unwrap(),
+        scaff_chunks[0].token_count
+    );
+
+    let fixture = temp_fixture("explain-scaff-label");
+    let root = fixture.join("docs");
+    let data_dir = fixture.join("data");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("anchors.md"), &scaff_doc).unwrap();
+    hrr::ingest_with_chunker(&root, "t", "s", &data_dir, &chunker).unwrap();
+    let index = hrr::KeywordIndex::build_snapshot(&data_dir).unwrap();
+    let hits = index
+        .search("Intro", "t", Some(&["s"]), 5)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    let hit_refs: Vec<_> = hits
+        .iter()
+        .collect();
+    let (_kw_enabled, contexts) = index
+        .load_explain_context(&data_dir, &hit_refs)
+        .unwrap();
+    assert_eq!(contexts.len(), 1);
+    assert!(!contexts[0].has_search_label);
+    assert_eq!(contexts[0].heading_context, "Anchors");
+    fs::remove_dir_all(fixture).unwrap();
+
+    // 4. Prose overlap must not cross fenced code blocks even when code_language is None.
+    let ov_doc = format!(
+        "# Steps\n\nIntro:\n\n```rust\nlet first = 1;\n```\n\n{}",
+        "Follow-up prose sentence about running cargo build cleanly. ".repeat(6)
+    );
+    let ov_chunker = default_chunker(64)
+        .with_overlap_tokens(32)
+        .unwrap();
+    let ov_chunks = ov_chunker
+        .chunk_document(
+            &ov_doc,
+            &parse_document(&ov_doc, "steps.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(ov_chunks.len() >= 2);
+    for pair in ov_chunks.windows(2) {
+        let prev = &ov_doc[pair[0]
+            .range
+            .clone()];
+        let curr = &ov_doc[pair[1]
+            .range
+            .clone()];
+        if pair[1]
+            .range
+            .start
+            < pair[0]
+                .range
+                .end
+        {
+            assert!(
+                !prev.contains("```") && !curr.contains("```"),
+                "prose overlap must not cross fenced code blocks"
+            );
+        }
+    }
+
+    // 5. Plain-text document with literal HTML comment preserves it in Chunk::index_text().
+    let plain_source = "Plain note with <!-- literal --> preserved.";
+    let plain_chunks = chunker
+        .chunk_document(
+            plain_source,
+            &parse_document(plain_source, "note.txt", DocumentFormat::PlainText),
+        )
+        .unwrap();
+    assert_eq!(plain_chunks.len(), 1);
+    assert!(
+        plain_chunks[0]
+            .index_text(plain_source)
+            .contains("<!-- literal -->")
+    );
+
+    // 6. Unlabeled oversized fenced code block must not overlap between interior fragments.
+    let mut unlabeled_code = String::from("# RawCode\n\n```\n");
+    for i in 0..30 {
+        let _ = writeln!(unlabeled_code, "let line_{i} = compute_value({i});");
+    }
+    unlabeled_code.push_str("```\n");
+    let unlabeled_chunks = ov_chunker
+        .chunk_document(
+            &unlabeled_code,
+            &parse_document(&unlabeled_code, "raw.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert!(unlabeled_chunks.len() >= 3);
+    for pair in unlabeled_chunks.windows(2) {
+        assert!(
+            pair[1]
+                .range
+                .start
+                >= pair[0]
+                    .range
+                    .end,
+            "interior fragments of unlabeled code block must not overlap"
+        );
+    }
+}
