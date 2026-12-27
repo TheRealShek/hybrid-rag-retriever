@@ -754,7 +754,14 @@ fn score_with_citations_and_docs(
     let top_k_ranges = covered_ranges(top_k, alternate_citations, &question.tenant, evidence_docs);
     let covered_spans = eligible
         .iter()
-        .filter(|span| is_span_covered(span, &top_k_ranges))
+        .filter(|span| {
+            let doc = lookup_doc(
+                evidence_docs,
+                &question.tenant,
+                &(&span.source, &span.path, &span.revision),
+            );
+            is_span_covered_in_doc(span, &top_k_ranges, doc)
+        })
         .count();
     let recall_at_k = if eligible.is_empty() {
         0.0
@@ -921,7 +928,14 @@ fn compute_completion_mrr(
 
         if eligible
             .iter()
-            .any(|span| is_span_covered(span, &accumulated))
+            .any(|span| {
+                let doc = lookup_doc(
+                    evidence_docs,
+                    tenant,
+                    &(&span.source, &span.path, &span.revision),
+                );
+                is_span_covered_in_doc(span, &accumulated, doc)
+            })
         {
             return 1.0 / (index as f64 + 1.0);
         }
@@ -951,7 +965,39 @@ fn merge_intervals(ranges: &mut Vec<(usize, usize)>, doc: Option<&str>) {
     ranges.truncate(write + 1);
 }
 
+fn is_invisible_gap(doc: Option<&str>, path: &str, start: usize, end: usize) -> bool {
+    if is_whitespace_gap(doc, start, end) {
+        return true;
+    }
+    let Some(text) = doc else {
+        return false;
+    };
+    if start >= end
+        || end > text.len()
+        || !text.is_char_boundary(start)
+        || !text.is_char_boundary(end)
+        || !text[start..end].contains('<')
+        || !path
+            .to_ascii_lowercase()
+            .ends_with(".md")
+    {
+        return false;
+    }
+    let filename = std::path::Path::new(path)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or(path);
+    let parsed =
+        crate::ingest::parse_document(text, filename, crate::ingest::DocumentFormat::Markdown);
+    crate::ingest::is_covered_by_spans(text, &(start..end), &parsed.html_scaffolding_spans)
+}
+
+#[cfg(feature = "embeddings")]
 fn is_span_covered(span: &EvidenceSpan, merged: &RangeMap<'_>) -> bool {
+    is_span_covered_in_doc(span, merged, None)
+}
+
+fn is_span_covered_in_doc(span: &EvidenceSpan, merged: &RangeMap<'_>, doc: Option<&str>) -> bool {
     let key = (
         span.source
             .as_str(),
@@ -965,7 +1011,14 @@ fn is_span_covered(span: &EvidenceSpan, merged: &RangeMap<'_>) -> bool {
     };
     intervals
         .iter()
-        .any(|&(start, end)| start <= span.start_byte && span.end_byte <= end)
+        .any(|&(start, end)| {
+            let covers_start = start <= span.start_byte
+                || (start < span.end_byte
+                    && is_invisible_gap(doc, &span.path, span.start_byte, start));
+            let covers_end = end >= span.end_byte
+                || (end > span.start_byte && is_invisible_gap(doc, &span.path, end, span.end_byte));
+            start < span.end_byte && end > span.start_byte && covers_start && covers_end
+        })
 }
 
 fn chunk_grade(hit: &RankedSpan, evidence: &[&EvidenceSpan]) -> u8 {

@@ -1063,7 +1063,8 @@ Short note explaining the second example.
         .range
         .clone()];
     assert!(second_text.contains("Intro for second example:"));
-    assert!(!second_text.contains("Short note explaining the second example."));
+    // Tiny trailing remarks (< 36 tokens) merge into the preceding chunk to avoid orphans.
+    assert!(second_text.contains("Short note explaining the second example."));
 }
 
 #[test]
@@ -1254,4 +1255,54 @@ fn batched_parallel_ingest_is_deterministic_and_isolates_per_file_failures() {
     drop(conn_a);
     drop(conn_b);
     fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn standalone_rule_marker_attaches_to_following_heading_and_tiny_tail_merges() {
+    let rule_doc = "r[attributes]\n\n# Attributes\n\nAttributes configure items.\n";
+    let chunker = default_chunker(DEFAULT_MAX_TOKENS);
+    let rule_chunks = chunker
+        .chunk_document(
+            rule_doc,
+            &parse_document(rule_doc, "attributes.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(rule_chunks.len(), 1);
+    assert!(
+        rule_doc[rule_chunks[0]
+            .range
+            .clone()]
+        .starts_with("r[attributes]")
+    );
+    assert!(
+        rule_doc[rule_chunks[0]
+            .range
+            .clone()]
+        .contains("Attributes configure items.")
+    );
+
+    let code_plus_tiny_tail = "\
+# Example
+
+Intro sentence:
+
+```rust
+let value = 42;
+```
+
+Perfect!
+";
+    let tail_chunks = default_chunker(96)
+        .chunk_document(
+            code_plus_tiny_tail,
+            &parse_document(code_plus_tiny_tail, "ex.md", DocumentFormat::Markdown),
+        )
+        .unwrap();
+    assert_eq!(tail_chunks.len(), 1);
+    assert!(
+        code_plus_tiny_tail[tail_chunks[0]
+            .range
+            .clone()]
+        .contains("Perfect!")
+    );
 }

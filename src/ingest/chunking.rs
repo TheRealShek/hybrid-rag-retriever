@@ -840,6 +840,65 @@ impl Chunker {
             )?;
         }
 
+        // Merge tiny trailing/orphan prose drafts (< 36 body tokens, e.g. "Perfect!" or a
+        // 1-line remark right after a code block) into the preceding draft of the same
+        // section when the combined slice still fits within `max_tokens`. Never swallow
+        // a separate code block or intro+code bundle.
+        const TINY_ORPHAN_TOKENS: usize = 36;
+        let mut index = section_start_draft + 1;
+        while index < drafts.len() {
+            let is_code_draft = drafts[index]
+                .code_language
+                .is_some()
+                || source[drafts[index]
+                    .range
+                    .clone()]
+                .contains("```")
+                || source[drafts[index]
+                    .range
+                    .clone()]
+                .contains("~~~");
+            if !is_code_draft {
+                let tail_tokens =
+                    self.range_body_tokens(source, &drafts[index].range, scaffolding_spans)?;
+                if tail_tokens < TINY_ORPHAN_TOKENS {
+                    let prev_end = drafts[index - 1]
+                        .range
+                        .end;
+                    let curr_start = drafts[index]
+                        .range
+                        .start;
+                    let combined = trim_scaffolding_edges(
+                        source,
+                        drafts[index - 1]
+                            .range
+                            .start
+                            ..drafts[index]
+                                .range
+                                .end,
+                        scaffolding_spans,
+                    );
+                    let prev_label = drafts[index - 1]
+                        .code_language
+                        .as_deref();
+                    if prev_end <= curr_start
+                        && self.range_fits(
+                            source,
+                            &drafts[index - 1].context_prefix,
+                            prev_label,
+                            &combined,
+                            scaffolding_spans,
+                        )?
+                    {
+                        drafts[index - 1].range = combined;
+                        drafts.remove(index);
+                        continue;
+                    }
+                }
+            }
+            index += 1;
+        }
+
         Ok(())
     }
 
@@ -2142,18 +2201,55 @@ fn collect_sections(
 
         match &block.kind {
             BlockKind::Heading { text, .. } => {
+                let mut carried_rule_start: Option<usize> = None;
                 if let Some(section) = current.take()
                     && !section
                         .items
                         .is_empty()
                 {
-                    sections.push(section);
+                    if section
+                        .local_heading
+                        .is_none()
+                        && section
+                            .items
+                            .len()
+                            == 1
+                        && is_standalone_rule_marker(
+                            &source[section.items[0]
+                                .range
+                                .clone()],
+                        )
+                    {
+                        // Attach standalone rule markers (e.g. Rust Reference `r[attributes]`)
+                        // that immediately precede a heading to that heading's section instead
+                        // of emitting a 7-token orphan chunk.
+                        carried_rule_start = Some(
+                            section.items[0]
+                                .range
+                                .start,
+                        );
+                    } else {
+                        sections.push(section);
+                    }
                 }
-                let heading_range = trim_scaffolding_edges(
-                    source,
+                let raw_heading_start = carried_rule_start.map_or(
                     block
                         .range
-                        .clone(),
+                        .start,
+                    |start| {
+                        start.min(
+                            block
+                                .range
+                                .start,
+                        )
+                    },
+                );
+                let heading_range = trim_scaffolding_edges(
+                    source,
+                    raw_heading_start
+                        ..block
+                            .range
+                            .end,
                     scaffolding_spans,
                 );
                 let mut heading_path = block
@@ -2762,8 +2858,28 @@ fn is_opening_fence_line(line: &str) -> bool {
     fence_len >= 3
 }
 
+/// True when `text` consists solely of a single standalone Rust Reference rule marker
+/// such as `r[attributes]` or `r[items.fn.param]`.
+fn is_standalone_rule_marker(text: &str) -> bool {
+    let trimmed = text.trim();
+    let Some(inner) = trimmed
+        .strip_prefix("r[")
+        .and_then(|rest| rest.strip_suffix(']'))
+    else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
 /// True when every non-whitespace byte in `range` lies inside the sorted, merged `spans`.
-fn is_covered_by_spans(source: &str, range: &Range<usize>, spans: &[Range<usize>]) -> bool {
+pub(crate) fn is_covered_by_spans(
+    source: &str,
+    range: &Range<usize>,
+    spans: &[Range<usize>],
+) -> bool {
     let slice = &source[range.clone()];
     let mut span_index = spans.partition_point(|span| span.end <= range.start);
 

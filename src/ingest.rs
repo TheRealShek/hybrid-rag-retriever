@@ -9,7 +9,8 @@ pub use chunking::{
     DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, TOKENIZER_ID, TOKENIZER_REVISION,
 };
 pub(crate) use chunking::{
-    assemble_index_text, hash_length_delimited, strip_html_scaffolding_for_range,
+    assemble_index_text, hash_length_delimited, is_covered_by_spans,
+    strip_html_scaffolding_for_range,
 };
 pub use discovery::{DiscoveredSource, DiscoveryError, discover_source};
 pub use parsing::{BlockKind, DocumentBlock, DocumentFormat, ParsedDocument, parse_document};
