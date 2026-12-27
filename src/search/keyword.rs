@@ -1,8 +1,11 @@
 mod bm25;
+mod decompose;
 
 pub use bm25::{
-    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, ReferenceBm25, tokenize_simple,
+    Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_FUNCTION_WORD_WEIGHT,
+    ENGLISH_FUNCTION_WORDS, ReferenceBm25, is_function_word, tokenize_simple,
 };
+pub use decompose::{MAX_SUBQUERIES, MergedHitScore, split_multi_intent_query};
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -86,10 +89,86 @@ impl KeywordHit {
     }
 }
 
+/// Query-time BM25 weighting and multi-intent expansion options for [`KeywordIndex`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeywordSearchOptions {
+    /// Multiplier applied to generic English function words when a query also contains
+    /// at least one content term (`1.0` disables downweighting).
+    pub function_word_weight: f32,
+    /// When `true`, keep negation words (`no`, `not`) at weight `1.0`.
+    pub preserve_negations: bool,
+    /// When `true`, split clearly separable multi-intent queries and merge with
+    /// xQuAD-inspired greedy selection anchored on the original query.
+    pub multi_intent_split: bool,
+    /// Weight in `[0.0, 1.0]` placed on marginal subquery coverage vs anchor relevance.
+    pub xquad_lambda: f32,
+    /// Soft-coverage discount factor in `[0.0, 1.0]` applied per selected hit.
+    pub xquad_gamma: f32,
+}
+
+/// Default xQuAD balance between marginal subquery coverage and anchor relevance.
+pub const DEFAULT_XQUAD_LAMBDA: f32 = 0.7;
+
+/// Default soft-coverage discount factor used by xQuAD greedy selection.
+pub const DEFAULT_XQUAD_GAMMA: f32 = 0.8;
+
+impl KeywordSearchOptions {
+    /// Unweighted original Tantivy BM25 (no function-word downweighting, no splitting).
+    pub const fn baseline() -> Self {
+        Self {
+            function_word_weight: 1.0,
+            preserve_negations: false,
+            multi_intent_split: false,
+            xquad_lambda: DEFAULT_XQUAD_LAMBDA,
+            xquad_gamma: DEFAULT_XQUAD_GAMMA,
+        }
+    }
+
+    /// Query-time function-word weighting (`0.3`) without query splitting.
+    pub const fn weighted(function_word_weight: f32, preserve_negations: bool) -> Self {
+        Self {
+            function_word_weight,
+            preserve_negations,
+            multi_intent_split: false,
+            xquad_lambda: DEFAULT_XQUAD_LAMBDA,
+            xquad_gamma: DEFAULT_XQUAD_GAMMA,
+        }
+    }
+
+    /// Query-time function-word weighting plus automatic multi-intent split and xQuAD merge.
+    pub const fn weighted_split(
+        function_word_weight: f32,
+        preserve_negations: bool,
+        xquad_lambda: f32,
+        xquad_gamma: f32,
+    ) -> Self {
+        Self {
+            function_word_weight,
+            preserve_negations,
+            multi_intent_split: true,
+            xquad_lambda,
+            xquad_gamma,
+        }
+    }
+}
+
+impl Default for KeywordSearchOptions {
+    fn default() -> Self {
+        Self::weighted_split(
+            DEFAULT_FUNCTION_WORD_WEIGHT,
+            false,
+            DEFAULT_XQUAD_LAMBDA,
+            DEFAULT_XQUAD_GAMMA,
+        )
+    }
+}
+
 /// Exact Tantivy BM25 contribution for one analyzed query term against a hit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeywordTermExplanation {
     pub term: String,
+    /// Query-time BM25 weight multiplier applied to this term (`1.0` for content terms).
+    pub weight: f32,
     /// Sum of `index_text_score` and `search_label_score` from the real scorer.
     pub contribution: f32,
     /// Exact BM25 contribution from the combined `index_text` field (`0.0` if absent).
@@ -98,21 +177,42 @@ pub struct KeywordTermExplanation {
     pub search_label_score: f32,
 }
 
+/// Per-hit merge provenance when a query was split and merged with xQuAD.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeywordMergeHitExplanation {
+    pub in_anchor: bool,
+    pub details: MergedHitScore,
+}
+
 /// Exact Tantivy scorer breakdown for one [`KeywordHit`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeywordHitExplanation {
     pub hit: KeywordHit,
-    /// Matched terms ordered by descending contribution, then ascending term.
+    /// Matched terms from the anchor query ordered by descending contribution, then term.
     pub matched_terms: Vec<KeywordTermExplanation>,
-    /// Analyzed query terms absent from both `index_text` and `search_label`.
+    /// Analyzed anchor query terms absent from both `index_text` and `search_label`.
     pub absent_terms: Vec<String>,
+    /// Present only when multi-intent splitting and xQuAD merge produced this hit list.
+    pub merge: Option<KeywordMergeHitExplanation>,
 }
 
 /// Search results plus exact per-term BM25 explanations from [`KeywordIndex::search_with_explain`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeywordSearchExplanation {
-    /// Distinct lowercase terms produced by `simple_lower`, in sorted order.
+    /// Distinct lowercase terms produced by `simple_lower` on the anchor query, sorted.
     pub analyzed_terms: Vec<String>,
+    /// Query-time weight multipliers aligned with `analyzed_terms`.
+    pub term_weights: Vec<f32>,
+    /// Function-word weight setting used for this search.
+    pub function_word_weight: f32,
+    /// `"bm25"` for single-query ranking or `"xquad_merged"` after multi-intent splitting.
+    pub score_kind: &'static str,
+    /// Derived subqueries executed alongside the anchor query (empty when not split).
+    pub subqueries: Vec<String>,
+    /// xQuAD lambda used when `score_kind == "xquad_merged"`.
+    pub xquad_lambda: Option<f32>,
+    /// xQuAD gamma used when `score_kind == "xquad_merged"`.
+    pub xquad_gamma: Option<f32>,
     /// Boost applied to `search_label` matches (`None` if the index schema lacks that field).
     pub search_label_weight: Option<f32>,
     pub hits: Vec<KeywordHitExplanation>,
@@ -317,6 +417,7 @@ pub struct KeywordIndex {
 
 type SearchOutcome = (
     BTreeSet<String>,
+    Vec<f32>,
     Vec<(KeywordHit, DocAddress)>,
     Option<Searcher>,
 );
@@ -541,9 +642,7 @@ impl KeywordIndex {
     }
 
     /// Search eligible chunks matching any distinct literal query term within one tenant
-    /// and optional source subset. Results are ordered by descending BM25 score, then
-    /// ascending source ID, relative path, start byte, and end byte (including ties at
-    /// the `limit` cutoff).
+    /// and optional source subset using [`KeywordSearchOptions::default`].
     ///
     /// # Errors
     ///
@@ -556,15 +655,79 @@ impl KeywordIndex {
         sources: Option<&[&str]>,
         limit: usize,
     ) -> Result<Vec<KeywordHit>, KeywordError> {
-        let (_terms, ranked, _searcher) = self.execute_search(query, tenant_id, sources, limit)?;
-        Ok(ranked
+        self.search_with_options(
+            query,
+            tenant_id,
+            sources,
+            limit,
+            &KeywordSearchOptions::default(),
+        )
+    }
+
+    /// Search eligible chunks with explicit query-time BM25 weighting and optional
+    /// multi-intent splitting/merging.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::search`].
+    pub fn search_with_options(
+        &self,
+        query: &str,
+        tenant_id: &str,
+        sources: Option<&[&str]>,
+        limit: usize,
+        options: &KeywordSearchOptions,
+    ) -> Result<Vec<KeywordHit>, KeywordError> {
+        validate_options(options)?;
+        let subqueries = if options.multi_intent_split {
+            decompose::split_multi_intent_query(query)
+        } else {
+            Vec::new()
+        };
+
+        if subqueries.is_empty() {
+            let (_terms, _weights, ranked, _searcher) =
+                self.execute_search(query, tenant_id, sources, limit, options)?;
+            return Ok(ranked
+                .into_iter()
+                .map(|(hit, _address)| hit)
+                .collect());
+        }
+
+        let pool_limit = limit.max(super::DEFAULT_CANDIDATE_LIMIT);
+        let (_terms, _weights, anchor_ranked, _searcher) =
+            self.execute_search(query, tenant_id, sources, pool_limit, options)?;
+        let anchor_hits: Vec<KeywordHit> = anchor_ranked
             .into_iter()
             .map(|(hit, _address)| hit)
-            .collect())
+            .collect();
+
+        let mut subquery_hits = Vec::with_capacity(subqueries.len());
+        for subquery in &subqueries {
+            let (_t, _w, ranked, _s) =
+                self.execute_search(subquery, tenant_id, sources, pool_limit, options)?;
+            subquery_hits.push(
+                ranked
+                    .into_iter()
+                    .map(|(hit, _address)| hit)
+                    .collect(),
+            );
+        }
+
+        Ok(decompose::select_xquad(
+            &anchor_hits,
+            &subquery_hits,
+            limit,
+            options.xquad_lambda,
+            options.xquad_gamma,
+        )
+        .into_iter()
+        .map(|(hit, _merge)| hit)
+        .collect())
     }
 
     /// Search eligible chunks and attach exact per-term BM25 contributions from Tantivy's
-    /// real scorer for each returned hit.
+    /// real scorer using [`KeywordSearchOptions::default`].
     ///
     /// # Errors
     ///
@@ -576,7 +739,162 @@ impl KeywordIndex {
         sources: Option<&[&str]>,
         limit: usize,
     ) -> Result<KeywordSearchExplanation, KeywordError> {
-        let (terms, ranked, searcher) = self.execute_search(query, tenant_id, sources, limit)?;
+        self.search_with_options_and_explain(
+            query,
+            tenant_id,
+            sources,
+            limit,
+            &KeywordSearchOptions::default(),
+        )
+    }
+
+    /// Search eligible chunks with explicit options and attach exact per-term BM25
+    /// explanations (plus transparent merge scoring details when split/merge runs).
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::search`].
+    pub fn search_with_options_and_explain(
+        &self,
+        query: &str,
+        tenant_id: &str,
+        sources: Option<&[&str]>,
+        limit: usize,
+        options: &KeywordSearchOptions,
+    ) -> Result<KeywordSearchExplanation, KeywordError> {
+        validate_options(options)?;
+        let subqueries = if options.multi_intent_split {
+            decompose::split_multi_intent_query(query)
+        } else {
+            Vec::new()
+        };
+
+        if subqueries.is_empty() {
+            return self.explain_single_query(query, tenant_id, sources, limit, options);
+        }
+
+        let pool_limit = limit.max(super::DEFAULT_CANDIDATE_LIMIT);
+        let anchor_explain =
+            self.explain_single_query(query, tenant_id, sources, pool_limit, options)?;
+        let anchor_hits: Vec<KeywordHit> = anchor_explain
+            .hits
+            .iter()
+            .map(|entry| {
+                entry
+                    .hit
+                    .clone()
+            })
+            .collect();
+
+        let mut subquery_hits = Vec::with_capacity(subqueries.len());
+        for subquery in &subqueries {
+            let (_t, _w, ranked, _s) =
+                self.execute_search(subquery, tenant_id, sources, pool_limit, options)?;
+            subquery_hits.push(
+                ranked
+                    .into_iter()
+                    .map(|(hit, _address)| hit)
+                    .collect(),
+            );
+        }
+
+        let merged = decompose::select_xquad(
+            &anchor_hits,
+            &subquery_hits,
+            limit,
+            options.xquad_lambda,
+            options.xquad_gamma,
+        );
+
+        let anchor_map: std::collections::HashMap<_, _> = anchor_explain
+            .hits
+            .into_iter()
+            .map(|entry| {
+                let key = (
+                    entry
+                        .hit
+                        .source_id
+                        .clone(),
+                    entry
+                        .hit
+                        .relative_path
+                        .clone(),
+                    entry
+                        .hit
+                        .revision,
+                    entry
+                        .hit
+                        .start_byte,
+                    entry
+                        .hit
+                        .end_byte,
+                );
+                (key, entry)
+            })
+            .collect();
+
+        let explained_hits = merged
+            .into_iter()
+            .map(|(hit, details)| {
+                let key = (
+                    hit.source_id
+                        .clone(),
+                    hit.relative_path
+                        .clone(),
+                    hit.revision,
+                    hit.start_byte,
+                    hit.end_byte,
+                );
+                let (matched_terms, absent_terms, in_anchor) = match anchor_map.get(&key) {
+                    Some(anchor_entry) => (
+                        anchor_entry
+                            .matched_terms
+                            .clone(),
+                        anchor_entry
+                            .absent_terms
+                            .clone(),
+                        true,
+                    ),
+                    None => (
+                        Vec::new(),
+                        anchor_explain
+                            .analyzed_terms
+                            .clone(),
+                        false,
+                    ),
+                };
+                KeywordHitExplanation {
+                    hit,
+                    matched_terms,
+                    absent_terms,
+                    merge: Some(KeywordMergeHitExplanation { in_anchor, details }),
+                }
+            })
+            .collect();
+
+        Ok(KeywordSearchExplanation {
+            analyzed_terms: anchor_explain.analyzed_terms,
+            term_weights: anchor_explain.term_weights,
+            function_word_weight: options.function_word_weight,
+            score_kind: "xquad_merged",
+            subqueries,
+            xquad_lambda: Some(options.xquad_lambda),
+            xquad_gamma: Some(options.xquad_gamma),
+            search_label_weight: anchor_explain.search_label_weight,
+            hits: explained_hits,
+        })
+    }
+
+    fn explain_single_query(
+        &self,
+        query: &str,
+        tenant_id: &str,
+        sources: Option<&[&str]>,
+        limit: usize,
+        options: &KeywordSearchOptions,
+    ) -> Result<KeywordSearchExplanation, KeywordError> {
+        let (terms, term_weights, ranked, searcher) =
+            self.execute_search(query, tenant_id, sources, limit, options)?;
         let search_label_weight = self
             .fields
             .search_label
@@ -589,6 +907,12 @@ impl KeywordIndex {
         let (false, Some(searcher)) = (ranked.is_empty(), searcher) else {
             return Ok(KeywordSearchExplanation {
                 analyzed_terms,
+                term_weights,
+                function_word_weight: options.function_word_weight,
+                score_kind: "bm25",
+                subqueries: Vec::new(),
+                xquad_lambda: None,
+                xquad_gamma: None,
                 search_label_weight,
                 hits: Vec::new(),
             });
@@ -597,14 +921,18 @@ impl KeywordIndex {
         let scoring = EnableScoring::enabled_from_searcher(&searcher);
         let mut body_weights = Vec::with_capacity(terms.len());
         let mut label_weights = Vec::with_capacity(terms.len());
-        for term_text in &terms {
+        for (term_text, &weight) in terms
+            .iter()
+            .zip(&term_weights)
+        {
             let body_term = Term::from_field_text(
                 self.fields
                     .index_text,
                 term_text,
             );
-            let body_weight = if searcher.doc_freq(&body_term)? > 0 {
-                Some(TermQuery::new(body_term, IndexRecordOption::WithFreqs).weight(scoring)?)
+            let body_weight = if weight > 0.0 && searcher.doc_freq(&body_term)? > 0 {
+                let query = boosted_term_query(body_term, weight);
+                Some(query.weight(scoring)?)
             } else {
                 None
             };
@@ -612,21 +940,18 @@ impl KeywordIndex {
                 .fields
                 .search_label
             {
-                Some(field) => {
+                Some(field) if weight > 0.0 => {
                     let label_term = Term::from_field_text(field, term_text);
                     if searcher.doc_freq(&label_term)? > 0 {
                         Some(
-                            BoostQuery::new(
-                                Box::new(TermQuery::new(label_term, IndexRecordOption::WithFreqs)),
-                                SEARCH_LABEL_WEIGHT,
-                            )
-                            .weight(scoring)?,
+                            boosted_term_query(label_term, SEARCH_LABEL_WEIGHT * weight)
+                                .weight(scoring)?,
                         )
                     } else {
                         None
                     }
                 }
-                None => None,
+                _ => None,
             };
             body_weights.push(body_weight);
             label_weights.push(label_weight);
@@ -664,6 +989,7 @@ impl KeywordIndex {
                 if matched {
                     matched_terms.push(KeywordTermExplanation {
                         term: term_text.clone(),
+                        weight: term_weights[index],
                         contribution: index_text_score + search_label_score,
                         index_text_score,
                         search_label_score,
@@ -687,11 +1013,18 @@ impl KeywordIndex {
                 hit,
                 matched_terms,
                 absent_terms,
+                merge: None,
             });
         }
 
         Ok(KeywordSearchExplanation {
             analyzed_terms,
+            term_weights,
+            function_word_weight: options.function_word_weight,
+            score_kind: "bm25",
+            subqueries: Vec::new(),
+            xquad_lambda: None,
+            xquad_gamma: None,
             search_label_weight,
             hits: explained_hits,
         })
@@ -703,6 +1036,7 @@ impl KeywordIndex {
         tenant_id: &str,
         sources: Option<&[&str]>,
         limit: usize,
+        options: &KeywordSearchOptions,
     ) -> Result<SearchOutcome, KeywordError> {
         if query
             .trim()
@@ -731,8 +1065,15 @@ impl KeywordIndex {
 
         let terms = self.analyze_distinct_terms(query)?;
         if terms.is_empty() {
-            return Ok((terms, Vec::new(), None));
+            return Ok((terms, Vec::new(), Vec::new(), None));
         }
+
+        let weights = bm25::term_weights(
+            query,
+            &terms,
+            options.function_word_weight,
+            options.preserve_negations,
+        );
 
         // Nest text SHOULD clauses inside a required MUST sub-query so scope filters
         // never turn term matching optional.
@@ -740,13 +1081,11 @@ impl KeywordIndex {
             BooleanQuery::new(
                 terms
                     .iter()
-                    .map(|term_text| {
+                    .zip(&weights)
+                    .filter(|(_term_text, weight)| **weight > 0.0)
+                    .map(|(term_text, &weight)| {
                         let term = Term::from_field_text(field, term_text);
-                        (
-                            Occur::Should,
-                            Box::new(TermQuery::new(term, IndexRecordOption::WithFreqs))
-                                as Box<dyn Query>,
-                        )
+                        (Occur::Should, boosted_term_query(term, weight))
                     })
                     .collect(),
             )
@@ -815,7 +1154,7 @@ impl KeywordIndex {
             .searcher();
         let mut raw_hits = searcher.search(&combined, &AllMatchesCollector)?;
         if raw_hits.is_empty() {
-            return Ok((terms, Vec::new(), Some(searcher)));
+            return Ok((terms, weights, Vec::new(), Some(searcher)));
         }
 
         raw_hits.sort_by(|left, right| {
@@ -866,7 +1205,7 @@ impl KeywordIndex {
             )
         });
         hits.truncate(limit);
-        Ok((terms, hits, Some(searcher)))
+        Ok((terms, weights, hits, Some(searcher)))
     }
 
     fn analyze_distinct_terms(&self, query: &str) -> Result<BTreeSet<String>, KeywordError> {
@@ -1111,6 +1450,46 @@ fn register_tokenizer(index: &Index) {
     index
         .tokenizers()
         .register(SIMPLE_LOWER_TOKENIZER, analyzer);
+}
+
+fn validate_options(options: &KeywordSearchOptions) -> Result<(), KeywordError> {
+    if !options
+        .function_word_weight
+        .is_finite()
+        || !(0.0..=1.0).contains(&options.function_word_weight)
+    {
+        return Err(KeywordError::InvalidInput(
+            "function_word_weight must be a finite number in 0.0..=1.0".into(),
+        ));
+    }
+    if !options
+        .xquad_lambda
+        .is_finite()
+        || !(0.0..=1.0).contains(&options.xquad_lambda)
+    {
+        return Err(KeywordError::InvalidInput(
+            "xquad_lambda must be a finite number in 0.0..=1.0".into(),
+        ));
+    }
+    if !options
+        .xquad_gamma
+        .is_finite()
+        || !(0.0..=1.0).contains(&options.xquad_gamma)
+    {
+        return Err(KeywordError::InvalidInput(
+            "xquad_gamma must be a finite number in 0.0..=1.0".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn boosted_term_query(term: Term, weight: f32) -> Box<dyn Query> {
+    let query = TermQuery::new(term, IndexRecordOption::WithFreqs);
+    if (weight - 1.0).abs() < f32::EPSILON {
+        Box::new(query)
+    } else {
+        Box::new(BoostQuery::new(Box::new(query), weight))
+    }
 }
 
 /// Score `doc_id` with a freshly positioned Tantivy scorer without violating

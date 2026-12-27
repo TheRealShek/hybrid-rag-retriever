@@ -22,7 +22,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::corpus::{self, corpus_fingerprint, open_for_read};
 use crate::search::{
-    IndexSnapshot, KeywordError, KeywordIndex, build_and_open_snapshot, open_snapshot,
+    IndexSnapshot, KeywordError, KeywordIndex, KeywordSearchOptions, build_and_open_snapshot,
+    open_snapshot,
 };
 
 /// Errors produced when loading evaluation configs/questions or running evaluation.
@@ -65,6 +66,16 @@ pub struct EvalConfig {
     pub modes: Vec<String>,
     #[serde(default = "default_split")]
     pub split: String,
+    #[serde(default)]
+    pub bm25_function_word_weight: Option<f32>,
+    #[serde(default)]
+    pub bm25_preserve_negations: Option<bool>,
+    #[serde(default)]
+    pub bm25_multi_intent_split: Option<bool>,
+    #[serde(default)]
+    pub bm25_xquad_lambda: Option<f32>,
+    #[serde(default)]
+    pub bm25_xquad_gamma: Option<f32>,
 }
 
 fn default_data_dir() -> PathBuf {
@@ -99,6 +110,28 @@ impl EvalConfig {
         let config: Self = toml::from_str(&content)?;
         config.validate()?;
         Ok(config)
+    }
+
+    /// Return the resolved standalone BM25 options, defaulting to
+    /// [`KeywordSearchOptions::default`] for omitted fields.
+    pub fn bm25_options(&self) -> KeywordSearchOptions {
+        let mut options = KeywordSearchOptions::default();
+        if let Some(weight) = self.bm25_function_word_weight {
+            options.function_word_weight = weight;
+        }
+        if let Some(preserve) = self.bm25_preserve_negations {
+            options.preserve_negations = preserve;
+        }
+        if let Some(split) = self.bm25_multi_intent_split {
+            options.multi_intent_split = split;
+        }
+        if let Some(lambda) = self.bm25_xquad_lambda {
+            options.xquad_lambda = lambda;
+        }
+        if let Some(gamma) = self.bm25_xquad_gamma {
+            options.xquad_gamma = gamma;
+        }
+        options
     }
 
     fn validate(&self) -> Result<(), EvalError> {
@@ -140,6 +173,27 @@ impl EvalConfig {
                 "split must be dev, held_out, or all (got {:?})",
                 self.split
             )));
+        }
+        if let Some(weight) = self.bm25_function_word_weight
+            && (!weight.is_finite() || !(0.0..=1.0).contains(&weight))
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_function_word_weight must be a finite number in 0.0..=1.0".into(),
+            ));
+        }
+        if let Some(lambda) = self.bm25_xquad_lambda
+            && (!lambda.is_finite() || !(0.0..=1.0).contains(&lambda))
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_xquad_lambda must be a finite number in 0.0..=1.0".into(),
+            ));
+        }
+        if let Some(gamma) = self.bm25_xquad_gamma
+            && (!gamma.is_finite() || !(0.0..=1.0).contains(&gamma))
+        {
+            return Err(EvalError::InvalidInput(
+                "bm25_xquad_gamma must be a finite number in 0.0..=1.0".into(),
+            ));
         }
 
         Ok(())
@@ -1223,6 +1277,7 @@ fn evaluate_bm25_questions(
     dataset: &EvalDataset,
     config: &EvalConfig,
 ) -> Result<Vec<QuestionMetrics>, EvalError> {
+    let bm25_options = config.bm25_options();
     evaluate_questions(dataset, config.result_limit, |question| {
         let source_refs: Option<Vec<&str>> = question
             .sources
@@ -1233,11 +1288,12 @@ fn evaluate_bm25_questions(
                     .collect()
             });
         let started = Instant::now();
-        let hits = index.search(
+        let hits = index.search_with_options(
             &question.question,
             &question.tenant,
             source_refs.as_deref(),
             config.candidate_limit,
+            &bm25_options,
         )?;
         let latency_ms = started
             .elapsed()

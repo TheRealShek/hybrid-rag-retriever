@@ -128,11 +128,13 @@ pub(crate) fn rank_hybrid(
     let (tenant, sources) = scope;
 
     let started = Instant::now();
-    let bm25 = keyword_index.search(
+    // Preserve unweighted single-query BM25 for hybrid retrieval.
+    let bm25 = keyword_index.search_with_options(
         query,
         tenant,
         (!sources.is_empty()).then_some(sources),
         candidate_limit,
+        &crate::search::KeywordSearchOptions::baseline(),
     )?;
     let keyword_time = started.elapsed();
     let started = Instant::now();

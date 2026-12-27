@@ -28,10 +28,11 @@ pub use search::{
 };
 pub use search::{
     Bm25Document, Bm25Hit, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_CANDIDATE_LIMIT,
-    DEFAULT_CONVEX_ALPHA, DEFAULT_RRF_K, FusedHit, Fusion, InvalidConvexAlpha,
-    InvalidRrfRankConstant, InvalidRrfWeights, KEYWORD_INDEX_DIR, KeywordDocument, KeywordError,
-    KeywordHit, KeywordHitExplanation, KeywordIndex, KeywordPassageContext,
-    KeywordSearchExplanation, KeywordTermExplanation, MinMaxConvex, ReferenceBm25,
-    SIMPLE_LOWER_TOKENIZER, VectorDocument, VectorError, VectorHit, VectorIndex, VectorOccurrence,
-    WeightedRrf, tokenize_simple,
+    DEFAULT_CONVEX_ALPHA, DEFAULT_FUNCTION_WORD_WEIGHT, DEFAULT_RRF_K, ENGLISH_FUNCTION_WORDS,
+    FusedHit, Fusion, InvalidConvexAlpha, InvalidRrfRankConstant, InvalidRrfWeights,
+    KEYWORD_INDEX_DIR, KeywordDocument, KeywordError, KeywordHit, KeywordHitExplanation,
+    KeywordIndex, KeywordMergeHitExplanation, KeywordPassageContext, KeywordSearchExplanation,
+    KeywordSearchOptions, KeywordTermExplanation, MAX_SUBQUERIES, MergedHitScore, MinMaxConvex,
+    ReferenceBm25, SIMPLE_LOWER_TOKENIZER, VectorDocument, VectorError, VectorHit, VectorIndex,
+    VectorOccurrence, WeightedRrf, is_function_word, split_multi_intent_query, tokenize_simple,
 };

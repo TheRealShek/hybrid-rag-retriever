@@ -9,6 +9,23 @@ pub const DEFAULT_BM25_K1: f32 = 1.2;
 /// Default BM25 document-length normalization parameter (matches Tantivy's `BM25Weight`).
 pub const DEFAULT_BM25_B: f32 = 0.75;
 
+/// Default query-time weight multiplier for generic English function words when a query
+/// also contains at least one non-function-word term.
+pub const DEFAULT_FUNCTION_WORD_WEIGHT: f32 = 0.3;
+
+/// Sorted generic English function words downweighted at query time when content terms
+/// are present. Contains no corpus- or domain-specific terms.
+pub const ENGLISH_FUNCTION_WORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by", "can", "could", "did",
+    "do", "does", "doing", "for", "from", "had", "has", "have", "having", "how", "i", "if", "in",
+    "into", "is", "it", "its", "may", "might", "must", "my", "no", "not", "of", "on", "or",
+    "should", "so", "than", "that", "the", "their", "them", "then", "there", "these", "they",
+    "this", "to", "was", "were", "what", "when", "where", "which", "who", "whom", "why", "will",
+    "with", "would", "you", "your",
+];
+
+const NEGATION_WORDS: &[&str] = &["no", "not"];
+
 /// Input passage for the standalone reference BM25 scorer.
 #[derive(Clone, Debug)]
 pub struct Bm25Document<'a> {
@@ -146,6 +163,27 @@ impl ReferenceBm25 {
         sources: Option<&[&str]>,
         limit: usize,
     ) -> Vec<Bm25Hit> {
+        self.search_with_function_word_weight(
+            query,
+            tenant_id,
+            sources,
+            limit,
+            DEFAULT_FUNCTION_WORD_WEIGHT,
+            false,
+        )
+    }
+
+    /// Score eligible documents using an explicit query-time multiplier for generic English
+    /// function words (`1.0` recovers unweighted Okapi BM25).
+    pub fn search_with_function_word_weight(
+        &self,
+        query: &str,
+        tenant_id: &str,
+        sources: Option<&[&str]>,
+        limit: usize,
+        function_word_weight: f32,
+        preserve_negations: bool,
+    ) -> Vec<Bm25Hit> {
         if limit == 0
             || tenant_id
                 .trim()
@@ -168,11 +206,20 @@ impl ReferenceBm25 {
             return Vec::new();
         }
 
+        let weights = term_weights(
+            query,
+            &distinct_terms,
+            function_word_weight,
+            preserve_negations,
+        );
         let mut idfs = Vec::with_capacity(distinct_terms.len());
-        for term in distinct_terms {
-            let weight = self.idf(&term);
-            if weight > 0.0 {
-                idfs.push((term, weight));
+        for (term, term_weight) in distinct_terms
+            .into_iter()
+            .zip(weights)
+        {
+            let idf = self.idf(&term);
+            if idf > 0.0 && term_weight > 0.0 {
+                idfs.push((term, idf * term_weight));
             }
         }
         if idfs.is_empty() {
@@ -235,7 +282,7 @@ impl ReferenceBm25 {
         let norm_factor = 1.0 - self.b + self.b * (entry.doc_len as f32 / self.avg_doc_len);
         let mut score = 0.0f32;
 
-        for (term, idf) in query_idfs {
+        for (term, weighted_idf) in query_idfs {
             let Some(&tf) = entry
                 .term_freq
                 .get(term)
@@ -244,7 +291,7 @@ impl ReferenceBm25 {
             };
             let tf_f32 = tf as f32;
             let tf_component = (tf_f32 * (self.k1 + 1.0)) / (tf_f32 + self.k1 * norm_factor);
-            score += idf * tf_component;
+            score += weighted_idf * tf_component;
         }
 
         score
@@ -264,6 +311,80 @@ fn is_eligible(entry: &IndexedEntry, tenant_id: &str, sources: Option<&[&str]>) 
                 .as_str(),
         ),
     }
+}
+
+/// Return `true` when `term` (already lowercase) is in [`ENGLISH_FUNCTION_WORDS`].
+pub fn is_function_word(term: &str) -> bool {
+    ENGLISH_FUNCTION_WORDS
+        .binary_search(&term)
+        .is_ok()
+}
+
+/// Compute per-term query-time BM25 weight multipliers aligned with `terms`.
+///
+/// Pure function-word queries (such as `"i"`, `"where"`, or `"how_do_i"`) keep weight
+/// `1.0` for every term so literal keyword lookups retain unmodified scores. Individual
+/// tokens quoted inside backticks or double quotes (such as `` `i` ``) also keep `1.0`.
+pub(super) fn term_weights(
+    query: &str,
+    terms: &BTreeSet<String>,
+    function_word_weight: f32,
+    preserve_negations: bool,
+) -> Vec<f32> {
+    if (function_word_weight - 1.0).abs() < f32::EPSILON {
+        return vec![1.0; terms.len()];
+    }
+
+    let has_content_term = terms
+        .iter()
+        .any(|term| !is_function_word(term));
+    if !has_content_term {
+        return vec![1.0; terms.len()];
+    }
+
+    let quoted_literals = single_token_quoted_literals(query);
+    terms
+        .iter()
+        .map(|term| {
+            if !is_function_word(term) {
+                return 1.0;
+            }
+            if preserve_negations && NEGATION_WORDS.contains(&term.as_str()) {
+                return 1.0;
+            }
+            if quoted_literals.contains(term.as_str()) {
+                return 1.0;
+            }
+            function_word_weight
+        })
+        .collect()
+}
+
+/// Collect exact single-token literals wrapped in backticks or double quotes so code
+/// tokens like `` `i` `` or `"not"` are not downweighted as prose function words.
+fn single_token_quoted_literals(query: &str) -> BTreeSet<String> {
+    let mut literals = BTreeSet::new();
+    for delimiter in ['`', '"'] {
+        let mut inside = false;
+        let mut start = 0usize;
+        for (idx, ch) in query.char_indices() {
+            if ch != delimiter {
+                continue;
+            }
+            if inside {
+                let inner = query[start..idx].trim();
+                let tokens = tokenize_simple(inner);
+                if tokens.len() == 1 {
+                    literals.insert(tokens[0].clone());
+                }
+                inside = false;
+            } else {
+                start = idx + ch.len_utf8();
+                inside = true;
+            }
+        }
+    }
+    literals
 }
 
 /// Simple lowercase tokenizer matching Tantivy's `SimpleTokenizer` + `LowerCaser` policy:

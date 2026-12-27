@@ -273,6 +273,7 @@ pub(super) fn write_explained_search_results(
                     .map(|term| {
                         serde_json::json!({
                             "term": term.term,
+                            "weight": term.weight,
                             "contribution": term.contribution,
                             "index_text_score": term.index_text_score,
                             "search_label_score": term.search_label_score,
@@ -287,6 +288,29 @@ pub(super) fn write_explained_search_results(
                     .iter()
                     .map(|term| term.contribution)
                     .sum();
+                let merge_json = entry
+                    .merge
+                    .as_ref()
+                    .map(|merge| {
+                        serde_json::json!({
+                            "in_anchor": merge.in_anchor,
+                            "anchor_norm": merge.details.anchor_norm,
+                            "subquery_norms": merge.details.subquery_norms,
+                            "marginal_coverage": merge.details.marginal_coverage,
+                            "merged_score": merge.details.merged_score,
+                        })
+                    });
+                let mut explain_obj = serde_json::json!({
+                    "score_kind": explanation.score_kind,
+                    "matched_terms": matched_terms,
+                    "absent_terms": entry.absent_terms,
+                    "keyword_context_indexed": keyword_context_indexed,
+                    "has_search_label": context.has_search_label,
+                    "term_score_sum": term_score_sum,
+                });
+                if let Some(merge) = merge_json {
+                    explain_obj["merge"] = merge;
+                }
                 serde_json::json!({
                     "source": hit.source_id,
                     "path": hit.relative_path,
@@ -297,22 +321,26 @@ pub(super) fn write_explained_search_results(
                     "token_count": hit.token_count,
                     "score": hit.score,
                     "text": context.text,
-                    "explain": {
-                        "matched_terms": matched_terms,
-                        "absent_terms": entry.absent_terms,
-                        "keyword_context_indexed": keyword_context_indexed,
-                        "has_search_label": context.has_search_label,
-                        "term_score_sum": term_score_sum,
-                    },
+                    "explain": explain_obj,
                 })
             })
             .collect();
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "results": items,
             "keyword_ms": keyword_ms,
             "query_terms": explanation.analyzed_terms,
+            "term_weights": explanation.term_weights,
+            "function_word_weight": explanation.function_word_weight,
+            "score_kind": explanation.score_kind,
+            "subqueries": explanation.subqueries,
             "search_label_weight": explanation.search_label_weight,
         });
+        if let Some(lambda) = explanation.xquad_lambda {
+            payload["xquad_lambda"] = serde_json::json!(lambda);
+        }
+        if let Some(gamma) = explanation.xquad_gamma {
+            payload["xquad_gamma"] = serde_json::json!(gamma);
+        }
         serde_json::to_writer_pretty(&mut output, &payload).map_err(io::Error::other)?;
         writeln!(output)?;
         return output.flush();
@@ -359,9 +387,14 @@ pub(super) fn write_explained_search_results(
                 .join(", ")
         };
 
+        let score_label = if explanation.score_kind == "xquad_merged" {
+            "merged score"
+        } else {
+            "score"
+        };
         writeln!(
             output,
-            "[{}] {} / {} [{}..{}] (score {:.4})",
+            "[{}] {} / {} [{}..{}] ({score_label} {:.4})",
             index + 1,
             hit.source_id,
             hit.relative_path,
@@ -374,11 +407,59 @@ pub(super) fn write_explained_search_results(
         if !keyword_context_indexed {
             writeln!(output, "    context_indexed: false")?;
         }
-        writeln!(output, "    matched: {matched}")?;
+        if let Some(merge) = &entry.merge {
+            let sub_scores = merge
+                .details
+                .subquery_norms
+                .iter()
+                .map(|score| format!("{score:.3}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                output,
+                "    merge: anchor_norm={:.3} marginal={:.3} subqueries=[{sub_scores}] in_anchor={}",
+                merge
+                    .details
+                    .anchor_norm,
+                merge
+                    .details
+                    .marginal_coverage,
+                merge.in_anchor
+            )?;
+        }
+        if !matched.is_empty() {
+            writeln!(output, "    matched: {matched}")?;
+        }
         writeln!(output, "    absent: {absent}\n")?;
         writeln!(output, "{}\n", context.text)?;
     }
 
+    if !explanation
+        .subqueries
+        .is_empty()
+    {
+        writeln!(
+            output,
+            "Scoring: {} (lambda={:.2}, gamma={:.2}, subqueries={})",
+            explanation.score_kind,
+            explanation
+                .xquad_lambda
+                .unwrap_or(0.0),
+            explanation
+                .xquad_gamma
+                .unwrap_or(0.0),
+            explanation
+                .subqueries
+                .len()
+        )?;
+        for (idx, subquery) in explanation
+            .subqueries
+            .iter()
+            .enumerate()
+        {
+            writeln!(output, "  [q{}] {subquery}", idx + 1)?;
+        }
+    }
     writeln!(
         output,
         "Analyzed query terms: {}",
@@ -432,6 +513,10 @@ fn format_matched_term(term: &KeywordTermExplanation, presence: &TermPresence) -
         } else {
             parts.push("label only".to_owned());
         }
+    }
+
+    if term.weight != 1.0 {
+        parts.push(format!("weight {:.2}", term.weight));
     }
 
     format!(

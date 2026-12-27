@@ -2,8 +2,9 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hrr::{
-    Bm25Document, DEFAULT_BM25_B, DEFAULT_BM25_K1, KeywordDocument, KeywordError, KeywordIndex,
-    ReferenceBm25, ingest,
+    Bm25Document, DEFAULT_BM25_B, DEFAULT_BM25_K1, DEFAULT_FUNCTION_WORD_WEIGHT, KeywordDocument,
+    KeywordError, KeywordIndex, KeywordSearchOptions, ReferenceBm25, ingest,
+    split_multi_intent_query,
 };
 use rusqlite::Connection;
 
@@ -577,4 +578,171 @@ fn load_explain_context_rejects_stale_and_unpinned_snapshots() {
     drop(pinned);
     drop(conn);
     fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn function_words_downweight_in_natural_queries_but_literal_queries_stay_unmodified() {
+    let docs = [
+        kw_doc("ws", "book", "z-output.md", 0, "I I I"),
+        kw_doc("ws", "book", "workspace.md", 0, "workspace member package"),
+    ];
+    let index = KeywordIndex::new_in_memory(&docs).unwrap();
+    let reference_docs = docs
+        .each_ref()
+        .map(|doc| Bm25Document {
+            tenant_id: doc.tenant_id,
+            source_id: doc.source_id,
+            relative_path: doc.relative_path,
+            range: doc
+                .range
+                .clone(),
+            text: doc.index_text,
+        });
+    let reference = ReferenceBm25::new(&reference_docs, DEFAULT_BM25_K1, DEFAULT_BM25_B);
+
+    let literal = index
+        .search("i", "ws", None, 2)
+        .unwrap()[0]
+        .score;
+    let baseline = KeywordSearchOptions::baseline();
+    for query in [
+        "How do I select a workspace?",
+        "In Cargo, how can I select a workspace?",
+        "HOW SHOULD I select a workspace?",
+    ] {
+        let weighted_hits = index
+            .search(query, "ws", None, 2)
+            .unwrap();
+        let baseline_hits = index
+            .search_with_options(query, "ws", None, 2, &baseline)
+            .unwrap();
+        let weighted_i = weighted_hits
+            .iter()
+            .find(|hit| hit.relative_path == "z-output.md")
+            .unwrap();
+        let baseline_i = baseline_hits
+            .iter()
+            .find(|hit| hit.relative_path == "z-output.md")
+            .unwrap();
+        assert!((weighted_i.score - baseline_i.score * DEFAULT_FUNCTION_WORD_WEIGHT).abs() < 1e-5);
+        assert!(weighted_i.score < literal);
+
+        let explained = index
+            .search_with_explain(query, "ws", None, 2)
+            .unwrap();
+        assert_eq!(explained.score_kind, "bm25");
+        let explained_i = explained
+            .hits
+            .iter()
+            .find(|entry| {
+                entry
+                    .hit
+                    .relative_path
+                    == "z-output.md"
+            })
+            .unwrap();
+        assert_eq!(explained_i.matched_terms[0].term, "i");
+        assert_eq!(
+            explained_i.matched_terms[0].weight,
+            DEFAULT_FUNCTION_WORD_WEIGHT
+        );
+        assert!((explained_i.matched_terms[0].contribution - weighted_i.score).abs() < 1e-5);
+
+        let expected = reference.search(query, "ws", None, 2);
+        let expected_i = expected
+            .iter()
+            .find(|hit| hit.document_index == 0)
+            .unwrap();
+        assert!((expected_i.score - weighted_i.score).abs() < 1e-5);
+    }
+
+    for query in ["i", "how_do_i", "How do I print `i`?"] {
+        assert_eq!(
+            index
+                .search(query, "ws", None, 2)
+                .unwrap()[0]
+                .score,
+            literal
+        );
+    }
+}
+
+#[test]
+fn multi_intent_splitter_handles_separable_queries_and_conservative_bails() {
+    let split = split_multi_intent_query(
+        "In CI, how do I fail builds on warnings, reject a stale Cargo.lock, and verify minimum rust-version?",
+    );
+    assert_eq!(split.len(), 3);
+    assert!(split[0].starts_with("In CI how do I fail builds"));
+    assert!(split[1].starts_with("In CI how do I reject a stale Cargo.lock"));
+    assert!(split[2].starts_with("In CI how do I verify minimum rust-version"));
+
+    // Comparisons, identifier/flag lists, orphan pronouns, and single-intent queries bail out.
+    for query in [
+        "How do I select a workspace?",
+        "What is the difference between Cargo.toml and Cargo.lock?",
+        "Compare Vec<T>, VecDeque<T>, and LinkedList<T> performance",
+        "How do I configure --locked, --offline, and --frozen?",
+        "Where does Cargo store credentials, and how do I override that directory?",
+        "How do I use `foo, bar, and baz` in Cargo.toml?",
+        "How do I run tests without parallel interference and race conditions?",
+    ] {
+        assert!(
+            split_multi_intent_query(query).is_empty(),
+            "expected no split for {query:?}"
+        );
+    }
+}
+
+#[test]
+fn xquad_merge_respects_scope_dedups_and_reports_transparent_explain() {
+    let docs = [
+        kw_doc("ws", "book", "a.md", 0, "alpha install binary cargo"),
+        kw_doc("ws", "book", "b.md", 0, "beta uninstall binary cargo"),
+        kw_doc("ws", "book", "c.md", 0, "gamma format code rustfmt"),
+        kw_doc(
+            "other-tenant",
+            "book",
+            "leak.md",
+            0,
+            "alpha beta gamma cargo rustfmt",
+        ),
+    ];
+    let index = KeywordIndex::new_in_memory(&docs).unwrap();
+    let options = KeywordSearchOptions::default();
+    let query = "How do I install alpha binary, uninstall beta binary, and format gamma code?";
+
+    let explained = index
+        .search_with_options_and_explain(query, "ws", Some(&["book"]), 5, &options)
+        .unwrap();
+    assert_eq!(explained.score_kind, "xquad_merged");
+    assert_eq!(
+        explained
+            .subqueries
+            .len(),
+        3
+    );
+    assert_eq!(
+        explained
+            .hits
+            .len(),
+        3
+    );
+    assert!(
+        explained
+            .hits
+            .iter()
+            .all(|entry| entry
+                .hit
+                .tenant_id
+                == "ws")
+    );
+    assert!(
+        explained
+            .hits
+            .iter()
+            .all(|entry| entry
+                .merge
+                .is_some())
+    );
 }
