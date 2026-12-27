@@ -267,38 +267,48 @@ fn body_only_keyword_context_omits_headings_and_rejects_mixed_dir() {
     let docs = fixture.join("docs");
     let data_dir = fixture.join("data");
     fs::create_dir_all(&docs).unwrap();
+    let filler = "Ownership keeps memory safe without a garbage collector. ".repeat(6);
     fs::write(
         docs.join("rc.md"),
-        "# SmartPointersTitle\n\nDropped when the last owner goes away.\n",
+        format!("# SmartPointersTitle\n\n{filler}\n\nDropped when the last owner goes away.\n"),
     )
     .unwrap();
 
     let body_only = Chunker::from_pinned_file(
         Path::new(DEFAULT_TOKENIZER_PATH),
         DEFAULT_TOKENIZER_BLAKE3,
-        DEFAULT_MAX_TOKENS,
+        64,
     )
     .unwrap()
     .with_keyword_context(false);
     ingest_with_chunker(&docs, "ws", "book", &data_dir, &body_only).unwrap();
 
-    // Preserved in SQLite for vector embeddings:
+    // Chunk 1 includes the H1 literally (deduplicated prefix); chunk 2 preserves
+    // `context_prefix` in SQLite for vector embeddings while omitting it from BM25.
     let conn = rusqlite::Connection::open(data_dir.join("corpus.sqlite3")).unwrap();
-    let prefix: String = conn
-        .query_row("SELECT context_prefix FROM chunks LIMIT 1", [], |row| {
-            row.get(0)
-        })
-        .unwrap();
-    assert_eq!(prefix, "SmartPointersTitle");
+    let prefixes: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT context_prefix FROM chunks ORDER BY chunk_index")
+            .unwrap();
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert!(prefixes.len() >= 2);
+    assert_eq!(prefixes[0], "");
+    assert_eq!(prefixes[1], "SmartPointersTitle");
 
-    // Excluded from BM25 index:
+    // Excluded from BM25 `heading_context` field: only chunk 1 (which literally contains
+    // `# SmartPointersTitle` in its body) matches the heading term.
     KeywordIndex::build_from_sqlite(&data_dir).unwrap();
     let index = KeywordIndex::open(&data_dir).unwrap();
-    assert!(
+    assert_eq!(
         index
             .search("SmartPointersTitle", "ws", None, 5)
             .unwrap()
-            .is_empty()
+            .len(),
+        1
     );
     assert_eq!(
         index

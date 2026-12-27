@@ -32,7 +32,10 @@ use tantivy::{
 
 use super::compare_ranked_hits;
 use crate::corpus::{self, ChunkLocation, CorpusReadError, corpus_fingerprint};
-use crate::ingest::{assemble_index_text, hash_length_delimited};
+use crate::ingest::{
+    DocumentFormat, assemble_index_text, hash_length_delimited, parse_document,
+    strip_html_scaffolding_for_range,
+};
 
 /// Subdirectory inside `--data-dir` holding the Tantivy keyword index.
 pub const KEYWORD_INDEX_DIR: &str = "keyword-index";
@@ -1361,14 +1364,108 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
 
         let keyword_context = corpus::keyword_context_enabled(&transaction)?;
         let mut writer: IndexWriter = index.writer(WRITER_HEAP_BYTES)?;
+        struct CachedScaffolding {
+            tenant_id: String,
+            source_id: String,
+            relative_path: String,
+            revision: [u8; 32],
+            spans: Vec<Range<usize>>,
+        }
+
+        let mut cached_scaffolding: Option<CachedScaffolding> = None;
         corpus::visit_chunks(&transaction, |chunk| -> Result<(), KeywordError> {
+            let location = chunk.location;
+            let raw_body = chunk.text;
+            let stripped_owned;
+            let effective_body = if is_markdown_path(location.relative_path)
+                && should_strip_scaffolding(
+                    keyword_context,
+                    &chunk.context_prefix,
+                    chunk
+                        .code_language
+                        .as_deref(),
+                    raw_body,
+                    chunk
+                        .document_config_hash
+                        .as_deref(),
+                    &chunk.keyword_input_hash,
+                ) {
+                let cache_hit = cached_scaffolding
+                    .as_ref()
+                    .is_some_and(|cached| {
+                        cached.tenant_id == location.tenant_id
+                            && cached.source_id == location.source_id
+                            && cached.relative_path == location.relative_path
+                            && cached.revision == location.revision
+                    });
+                let original_bytes: Vec<u8> = transaction.query_row(
+                    "SELECT original FROM documents
+                     WHERE tenant_id = ?1 AND source_id = ?2 AND relative_path = ?3 AND revision = ?4",
+                    rusqlite::params![
+                        location.tenant_id,
+                        location.source_id,
+                        location.relative_path,
+                        location.revision.as_slice()
+                    ],
+                    |row| row.get(0),
+                )?;
+                if !cache_hit {
+                    let spans = std::str::from_utf8(&original_bytes)
+                        .ok()
+                        .map(|doc_text| {
+                            let filename = Path::new(location.relative_path)
+                                .file_name()
+                                .and_then(std::ffi::OsStr::to_str)
+                                .unwrap_or(location.relative_path);
+                            parse_document(doc_text, filename, DocumentFormat::Markdown)
+                                .html_scaffolding_spans
+                        })
+                        .unwrap_or_default();
+                    cached_scaffolding = Some(CachedScaffolding {
+                        tenant_id: location
+                            .tenant_id
+                            .to_owned(),
+                        source_id: location
+                            .source_id
+                            .to_owned(),
+                        relative_path: location
+                            .relative_path
+                            .to_owned(),
+                        revision: location.revision,
+                        spans,
+                    });
+                }
+                let spans = cached_scaffolding
+                    .as_ref()
+                    .map_or(&[][..], |cached| {
+                        cached
+                            .spans
+                            .as_slice()
+                    });
+                if spans.is_empty() {
+                    raw_body
+                } else if let Ok(doc_text) = std::str::from_utf8(&original_bytes) {
+                    stripped_owned = strip_html_scaffolding_for_range(
+                        doc_text,
+                        &(location.start_byte..location.end_byte),
+                        spans,
+                    )
+                    .into_owned();
+                    stripped_owned.as_str()
+                } else {
+                    raw_body
+                }
+            } else {
+                raw_body
+            };
+
             let (headings, search_label) = split_keyword_context(
                 keyword_context,
                 &chunk.context_prefix,
                 chunk
                     .code_language
                     .as_deref(),
-                chunk.text,
+                effective_body,
                 chunk
                     .document_config_hash
                     .as_deref(),
@@ -1379,9 +1476,8 @@ fn build_and_publish_locked(data_dir: &Path) -> Result<(fs::File, String), Keywo
                 chunk
                     .code_language
                     .as_deref(),
-                chunk.text,
+                effective_body,
             );
-            let location = chunk.location;
             writer.add_document(fields.to_document(
                 &KeywordDocument {
                     tenant_id: location.tenant_id,
@@ -1583,6 +1679,34 @@ fn score_doc(scorer: &mut dyn Scorer, doc_id: DocId) -> Option<f32> {
         return None;
     }
     (scorer.seek(doc_id) == doc_id).then(|| scorer.score())
+}
+
+fn is_markdown_path(relative_path: &str) -> bool {
+    Path::new(relative_path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+/// True when the raw chunk body contains `<` and fails the unstripped `keyword_input_hash`
+/// check, meaning interior HTML scaffolding may have been excluded during chunk hashing.
+fn should_strip_scaffolding(
+    keyword_context: bool,
+    context_prefix: &str,
+    code_language: Option<&str>,
+    raw_body: &str,
+    document_config_hash: Option<&[u8]>,
+    keyword_input_hash: &[u8],
+) -> bool {
+    if !raw_body.contains('<') {
+        return false;
+    }
+    let Some(config) = document_config_hash else {
+        return false;
+    };
+    let effective_prefix = if keyword_context { context_prefix } else { "" };
+    let full_text = assemble_index_text(effective_prefix, code_language, raw_body);
+    hash_length_delimited(&[b"keyword", config, full_text.as_bytes()]) != keyword_input_hash
 }
 
 /// Split stored `context_prefix` into `(heading_context, search_label)` matching how

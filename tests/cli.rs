@@ -911,8 +911,10 @@ fn bm25_explain_reports_real_term_contributions_and_preserves_plain_output() {
             .find(|item| item["term"] == name)
             .unwrap()
     };
-    assert_eq!(find("cargoguide")["in_heading_context"], true);
-    assert_eq!(find("cargoguide")["in_body"], false);
+    // Chunk 1 includes the literal `# CargoGuide` heading in its body range and omits
+    // it from `heading_context` to avoid double-scoring.
+    assert_eq!(find("cargoguide")["in_heading_context"], false);
+    assert_eq!(find("cargoguide")["in_body"], true);
     assert_eq!(find("single")["in_body"], true);
     assert_eq!(find("single")["in_heading_context"], false);
     // Intact fenced code blocks keep the language tag inside the body itself.
@@ -933,7 +935,6 @@ fn bm25_explain_reports_real_term_contributions_and_preserves_plain_output() {
         ],
     );
     assert!(explain_text.contains("matched:"));
-    assert!(explain_text.contains("context"));
     assert!(explain_text.contains("body"));
     assert!(explain_text.contains("absent: missingword"));
     assert!(explain_text.contains("Analyzed query terms: cargoguide, missingword, single"));
@@ -972,9 +973,11 @@ fn bm25_explain_reports_real_term_contributions_and_preserves_plain_output() {
         body_only_json["results"][0]["explain"]["keyword_context_indexed"],
         false
     );
+    // `# CargoGuide` is literally inside chunk 1's body range, so it remains matched
+    // in `body` even with `--no-keyword-context`.
     assert_eq!(
         body_only_json["results"][0]["explain"]["absent_terms"],
-        serde_json::json!(["cargoguide"])
+        serde_json::json!([])
     );
 
     // --context-labels shows boosted search_label_score alongside index_text_score.
