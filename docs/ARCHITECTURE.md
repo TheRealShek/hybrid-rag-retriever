@@ -144,7 +144,7 @@ flowchart LR
     Parse --> Filter["Pre-plan filter: drop/trim HTML scaffolding"]
     Filter --> Plan["Section planner: cache prefixes, bundle intro + code, include local heading in chunk 1"]
     Plan --> Split{"Oversized block?"}
-    Split -->|No| Batch["Single encode_batch check + overflow repair"]
+    Split -->|No| Batch["Sequential encode_batch_serial check + overflow repair"]
     Split -->|Yes| Bal["Balanced split (ceil(tokens / usable_budget)): sentences or blank-lines/lines/UTF-8 tokens"]
     Bal --> Batch
     Batch --> Cite["Citation: revision, full heading path, contiguous range"]
