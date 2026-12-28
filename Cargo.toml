@@ -6,6 +6,14 @@ edition = "2024"
 [features]
 embeddings = ["dep:ort", "ort/cuda"]
 
+[[example]]
+name = "multiview_rerank"
+required-features = ["embeddings"]
+
+[[example]]
+name = "multiview_mq_rerank"
+required-features = ["embeddings"]
+
 [dependencies]
 anyhow = "1"
 blake3 = "1.8"
