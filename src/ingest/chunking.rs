@@ -56,6 +56,7 @@ pub struct Chunk {
     /// True when `range` overlaps parser-confirmed HTML scaffolding that was excluded
     /// from `token_count` and input hashes (always `false` for plain text).
     pub(crate) has_scaffolding: bool,
+    pub(crate) questions: Option<[String; 3]>,
 }
 
 impl Chunk {
@@ -2146,6 +2147,7 @@ impl Chunker {
             content_hash,
             keyword_input_hash,
             vector_input_hash,
+            questions: None,
             has_scaffolding,
         }
     }

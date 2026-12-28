@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, btree_map::Entry};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::ops::Range;
@@ -15,7 +15,32 @@ use super::{
 pub(super) const LABEL_HEADROOM: usize = 48;
 
 type LabelKey = (usize, usize, [u8; 32], String);
-type LabelRows = BTreeMap<LabelKey, String>;
+type LabelRows = BTreeMap<LabelKey, SearchContext>;
+
+#[derive(PartialEq, Eq)]
+struct SearchContext {
+    label: String,
+    questions: Option<[String; 3]>,
+}
+
+/// Apply the same question constraints at ingestion and snapshot load.
+pub(crate) fn valid_questions(questions: &[String; 3]) -> bool {
+    let mut seen = HashSet::new();
+    questions
+        .iter()
+        .all(|question| {
+            let words: Vec<_> = question
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect();
+            question.trim() == question
+                && !question.contains(['\r', '\n'])
+                && question.ends_with('?')
+                && !words.is_empty()
+                && seen.insert(words)
+        })
+}
 
 #[derive(Deserialize)]
 struct LabelRecord {
@@ -26,6 +51,7 @@ struct LabelRecord {
     content_hash: String,
     heading: String,
     label: String,
+    questions: Option<[String; 3]>,
 }
 
 #[derive(Default)]
@@ -64,6 +90,18 @@ impl Labels {
                 ));
             }
 
+            if record
+                .questions
+                .as_ref()
+                .is_some_and(|questions| !valid_questions(questions))
+            {
+                return Err(invalid("expected three distinct single-line questions"));
+            }
+
+            let context = SearchContext {
+                label: label.to_owned(),
+                questions: record.questions,
+            };
             let key = (
                 record.start_byte,
                 record.end_byte,
@@ -77,11 +115,13 @@ impl Labels {
                 .entry(record.relative_path)
                 .or_default();
             match rows.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(label.to_owned());
+                Entry::Vacant(entry) => {
+                    entry.insert(context);
                 }
-                std::collections::btree_map::Entry::Occupied(entry) if entry.get() != label => {
-                    return Err(invalid("conflicting labels for the same chunk"));
+                Entry::Occupied(entry) if entry.get() != &context => {
+                    return Err(invalid(
+                        "conflicting labels or questions for the same chunk",
+                    ));
                 }
                 _ => {}
             }
@@ -104,7 +144,7 @@ impl DocumentLabels<'_> {
     /// Include only this document's cache rows so unrelated label updates leave it fresh.
     pub(super) fn config_hash(&self, chunking_hash: &[u8; 32]) -> [u8; 32] {
         let mut hash = hash_length_delimited(&[b"search-labels-v1", chunking_hash]);
-        for ((start, end, body, heading), label) in self
+        for ((start, end, body, heading), context) in self
             .0
             .into_iter()
             .flatten()
@@ -115,8 +155,13 @@ impl DocumentLabels<'_> {
                 &(*end as u64).to_le_bytes(),
                 body,
                 heading.as_bytes(),
-                label.as_bytes(),
+                context
+                    .label
+                    .as_bytes(),
             ]);
+            if let Some(questions) = &context.questions {
+                hash = hash_questions(&hash, questions);
+            }
         }
         hash
     }
@@ -152,7 +197,7 @@ impl DocumentLabels<'_> {
                 chunk.content_hash,
                 heading,
             );
-            let label = self
+            let context = self
                 .0
                 .and_then(|rows| rows.get(&key))
                 .ok_or_else(|| {
@@ -163,7 +208,7 @@ impl DocumentLabels<'_> {
                 })?;
 
             let passage = strip_html_scaffolding_for_range(text, &chunk.range, scaffolding_spans);
-            let fitted = fit_label(chunker, chunk, &passage, label)?;
+            let fitted = fit_label(chunker, chunk, &passage, &context.label)?;
             chunk.keyword_input_hash = hash_length_delimited(&[
                 b"keyword",
                 chunker.config_hash(),
@@ -171,18 +216,34 @@ impl DocumentLabels<'_> {
                     .rendered
                     .as_bytes(),
             ]);
-            chunk.vector_input_hash = hash_length_delimited(&[
-                b"vector",
-                chunker.config_hash(),
-                fitted
-                    .rendered
-                    .as_bytes(),
-            ]);
+            // A question triple replaces only the label on the vector side.
+            chunk.vector_input_hash = if let Some(questions) = &context.questions {
+                chunk.questions = Some(questions.clone());
+                hash_questions(&chunk.vector_input_hash, questions)
+            } else {
+                hash_length_delimited(&[
+                    b"vector",
+                    chunker.config_hash(),
+                    fitted
+                        .rendered
+                        .as_bytes(),
+                ])
+            };
             chunk.context_prefix = fitted.prefix;
             chunk.token_count = fitted.token_count;
         }
         Ok(())
     }
+}
+
+fn hash_questions(base: &[u8; 32], questions: &[String; 3]) -> [u8; 32] {
+    hash_length_delimited(&[
+        b"question-vectors-v1",
+        base,
+        questions[0].as_bytes(),
+        questions[1].as_bytes(),
+        questions[2].as_bytes(),
+    ])
 }
 
 struct FittedLabel {
@@ -191,7 +252,7 @@ struct FittedLabel {
     token_count: usize,
 }
 
-/// Shorten only the label, recounting the exact BGE input with framing and special tokens.
+/// Shorten only the label, recounting the WordPiece budget with framing and special tokens.
 fn fit_label(
     chunker: &Chunker,
     chunk: &Chunk,

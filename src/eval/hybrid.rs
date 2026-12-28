@@ -12,8 +12,8 @@ use super::{
     open_bm25_snapshot, score_with_citations_and_docs,
 };
 use crate::search::{
-    BgePassageEncoder, DEFAULT_CONTEXT_BUDGET, Fusion, HybridError, HybridRanking, HybridSearch,
-    MAX_CONTEXT_BUDGET, PackedContext, PackingError, VectorIndex, load_context_tokenizer,
+    DEFAULT_CONTEXT_BUDGET, Fusion, HybridError, HybridRanking, HybridSearch, MAX_CONTEXT_BUDGET,
+    PackedContext, PackingError, QwenPassageEncoder, VectorIndex, load_context_tokenizer,
     rank_hybrid,
 };
 use crate::{ChunkLocation, CorpusReadError, corpus};
@@ -112,7 +112,7 @@ pub struct QuestionPacking {
 pub fn run_eval_with_hybrid(
     config: &EvalConfig,
     snapshot: &Path,
-    encoder: &mut BgePassageEncoder,
+    encoder: &mut QwenPassageEncoder,
     options: HybridEvalOptions,
     model: &mut crate::Nemotron,
 ) -> Result<HybridEvalReport, HybridEvalError> {

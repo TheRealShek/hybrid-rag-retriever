@@ -61,14 +61,14 @@ pub(in crate::search) fn environment() -> Result<Environment, EmbeddingError> {
 
 pub(super) fn cuda_session(
     environment: &Environment,
-    model: &[u8],
+    model: &std::path::Path,
     warmup: &Encoding,
     provider: ort::ep::CUDA,
 ) -> Result<(Session, Placement), EmbeddingError> {
     profiled_session(
         environment,
         provider,
-        |builder| builder.commit_from_memory(model),
+        |builder| builder.commit_from_file(model),
         |session| run_embeddings(session, std::slice::from_ref(warmup)).map(|_| ()),
     )
 }
@@ -109,12 +109,12 @@ pub(in crate::search) fn profiled_session(
 
 pub(super) fn cpu_session(
     environment: &Environment,
-    model: &[u8],
+    model: &std::path::Path,
 ) -> Result<Session, EmbeddingError> {
     Ok(Session::builder(environment)?
         .with_no_environment_execution_providers()
         .map_err(ort::Error::from)?
-        .commit_from_memory(model)?)
+        .commit_from_file(model)?)
 }
 
 fn cuda_startup_error(error: ort::Error) -> EmbeddingError {

@@ -3,19 +3,18 @@
 use std::path::Path;
 use std::path::PathBuf;
 
-use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, EmbeddingDevice, EmbeddingError};
+use hrr::{EmbeddingDevice, EmbeddingError, QwenPassageEncoder};
 
 #[test]
 fn rejects_a_model_with_the_wrong_digest_before_loading_the_runtime() {
-    let tokenizer_path = Path::new(DEFAULT_TOKENIZER_PATH);
-    let result = BgePassageEncoder::new(Path::new("Cargo.toml"), tokenizer_path);
+    let result = QwenPassageEncoder::new(Path::new("Cargo.toml"));
     assert!(
         matches!(result, Err(EmbeddingError::DigestMismatch { path, .. }) if path == Path::new("Cargo.toml"))
     );
 }
 
 #[test]
-#[ignore = "requires the pinned BGE model and ONNX Runtime CPU library"]
+#[ignore = "requires the pinned Qwen3 model and ONNX Runtime CPU library"]
 fn cpu_embeddings_match_pytorch() {
     let mut encoder = encoder(EmbeddingDevice::Cpu).unwrap();
     assert_eq!(encoder.device(), "cpu");
@@ -23,7 +22,7 @@ fn cpu_embeddings_match_pytorch() {
 }
 
 #[test]
-#[ignore = "requires the pinned BGE model, CUDA-enabled ONNX Runtime, and a GPU"]
+#[ignore = "requires the pinned Qwen3 model, CUDA-enabled ONNX Runtime, and a GPU"]
 fn cuda_embeddings_match_pytorch() {
     let mut encoder = encoder(EmbeddingDevice::Cuda).unwrap();
     assert!(matches!(encoder.device(), "cuda" | "cuda+cpu"));
@@ -31,7 +30,7 @@ fn cuda_embeddings_match_pytorch() {
 }
 
 #[test]
-#[ignore = "requires the pinned BGE model and a CPU-only ONNX Runtime"]
+#[ignore = "requires the pinned Qwen3 model and a CPU-only ONNX Runtime"]
 fn auto_falls_back_when_cuda_is_unavailable() {
     assert!(matches!(
         encoder(EmbeddingDevice::Cuda),
@@ -54,17 +53,17 @@ fn auto_falls_back_when_cuda_is_unavailable() {
     check_embeddings(&mut encoder);
 }
 
-fn encoder(device: EmbeddingDevice) -> Result<BgePassageEncoder, EmbeddingError> {
-    let model_path = PathBuf::from(std::env::var_os("HRR_BGE_MODEL").expect("set HRR_BGE_MODEL"));
-    BgePassageEncoder::with_device(&model_path, Path::new(DEFAULT_TOKENIZER_PATH), device)
+fn encoder(device: EmbeddingDevice) -> Result<QwenPassageEncoder, EmbeddingError> {
+    let model_path = PathBuf::from(std::env::var_os("HRR_QWEN_MODEL").expect("set HRR_QWEN_MODEL"));
+    QwenPassageEncoder::with_device(&model_path, device)
 }
 
-fn check_embeddings(encoder: &mut BgePassageEncoder) {
+fn check_embeddings(encoder: &mut QwenPassageEncoder) {
     let short_passage = "Tokio tasks run concurrently.";
     let long_passage = "Use a channel to send messages between tasks.";
-    let short_reference = include_str!("fixtures/bge-passage-pytorch.json");
-    let long_reference = include_str!("fixtures/bge-longer-passage-pytorch.json");
-    let query_reference = include_str!("fixtures/bge-query-pytorch.json");
+    let short_reference = include_str!("fixtures/qwen3-passage-pytorch.json");
+    let long_reference = include_str!("fixtures/qwen3-longer-passage-pytorch.json");
+    let query_reference = include_str!("fixtures/qwen3-query-pytorch.json");
     let standalone = encoder
         .embed_passage(short_passage)
         .unwrap();
@@ -88,14 +87,14 @@ fn check_embeddings(encoder: &mut BgePassageEncoder) {
         .unwrap();
     assert_matches_pytorch("query", &query, query_reference);
 
-    let oversized = "hello ".repeat(511);
+    let oversized = "hello ".repeat(1023);
     assert!(matches!(
         encoder.embed_passages(&[short_passage, &oversized]),
-        Err(EmbeddingError::InputTooLong { count: 513 })
+        Err(EmbeddingError::InputTooLong { count: 1025 })
     ));
 
-    let oversized_with_instruction = "hello ".repeat(503);
-    let at_limit_with_instruction = "hello ".repeat(502);
+    let oversized_with_instruction = "hello ".repeat(1004);
+    let at_limit_with_instruction = "hello ".repeat(1003);
     assert!(
         encoder
             .embed_query(&at_limit_with_instruction)
@@ -103,7 +102,7 @@ fn check_embeddings(encoder: &mut BgePassageEncoder) {
     );
     assert!(matches!(
         encoder.embed_query(&oversized_with_instruction),
-        Err(EmbeddingError::InputTooLong { count: 513 })
+        Err(EmbeddingError::InputTooLong { count: 1025 })
     ));
 }
 

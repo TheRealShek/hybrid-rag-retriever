@@ -33,7 +33,7 @@ pub(crate) enum Command {
         /// Omit title/heading context from BM25 indexing (default: include headings in BM25 and vectors).
         #[arg(long, default_value_t = false)]
         no_keyword_context: bool,
-        /// Read frozen search labels (464-token base chunks, 512 tokens with labels).
+        /// Read frozen BM25 labels and optional vector question triples (464-token base chunks).
         #[arg(long, conflicts_with_all = ["tokenizer", "max_tokens", "overlap_tokens", "no_keyword_context"])]
         context_labels: Option<PathBuf>,
     },
@@ -43,7 +43,7 @@ pub(crate) enum Command {
         #[command(flatten)]
         vector: VectorOptions,
         /// Maximum passages per batch before memory-pressure retries.
-        #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u8).range(1..=64))]
+        #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u8).range(1..=64))]
         batch_size: u8,
     },
     /// Search indexed passages within one tenant.

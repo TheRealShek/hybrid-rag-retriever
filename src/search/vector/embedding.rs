@@ -13,15 +13,20 @@ use tokenizers::utils::padding::pad_encodings;
 use tokenizers::{Encoding, PaddingParams, Tokenizer};
 
 use super::EMBEDDING_DIMENSIONS;
-use crate::DEFAULT_TOKENIZER_BLAKE3;
+
 use device::{Placement, cpu_session, cuda_out_of_memory, cuda_session, environment};
 
 pub(super) const MODEL_BLAKE3: &str =
-    "a85e4bee6a35baf214890310353795aa2bd220484d6237db953e841d7b10cb20";
-const MAX_INPUT_TOKENS: usize = 512;
-const QUERY_INSTRUCTION: &str = "Represent this sentence for searching relevant passages: ";
+    "f14aaf76dceed340247626caef6ca690d569aca28537a2aa31401e58594f4792";
+pub(super) const TOKENIZER_BLAKE3: &str =
+    "a3017f88114f37eeff338619e99f16ba9ba3127a4b0d110617bc56f9dc50899a";
+pub(super) const WEIGHTS_BLAKE3: &str =
+    "1dfbb96405414c200a9e05c0f4a8b29f0233978f9355a9c9b9348cf122dbcab4";
+const MAX_INPUT_TOKENS: usize = 1024;
+pub(super) const QUERY_INSTRUCTION: &str =
+    "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:";
 
-/// Failure while loading or running the pinned BGE encoder.
+/// Failure while loading or running the pinned Qwen3 encoder.
 #[derive(Debug, thiserror::Error)]
 pub enum EmbeddingError {
     #[error("could not read embedding artifact {path}")]
@@ -50,7 +55,7 @@ pub enum EmbeddingError {
     ProfileFormat(#[source] serde_json::Error),
     #[error("embedding input has {count} tokens, exceeding {MAX_INPUT_TOKENS}")]
     InputTooLong { count: usize },
-    #[error("unexpected last_hidden_state for sequence length {token_count}")]
+    #[error("unexpected pooled output for sequence length {token_count}")]
     OutputShape { token_count: usize },
     #[error("expected one finite Nemotron logit per query and passage")]
     InvalidLogits,
@@ -58,21 +63,20 @@ pub enum EmbeddingError {
     InvalidNorm,
 }
 
-/// Passage and query encoder for the pinned BGE-small-en-v1.5 ONNX export.
-pub struct BgePassageEncoder {
+/// Passage and query encoder for the pinned Qwen3-Embedding-0.6B ONNX export.
+pub struct QwenPassageEncoder {
     tokenizer: Tokenizer,
     session: Session,
     environment: Environment,
     placement: Placement,
     cuda_batch_limit: usize,
     cuda_encoded: bool,
-    // Retain the path instead of keeping the model bytes resident on CUDA;
-    // auto fallback at batch size one re-reads and re-verifies the digest.
+    // CPU fallback rechecks both artifacts before opening a new session.
     fallback_model: Option<PathBuf>,
     fallback_warning: Option<String>,
 }
 
-impl BgePassageEncoder {
+impl QwenPassageEncoder {
     /// Verify the local model and tokenizer, then open a CPU inference session.
     ///
     /// Set `ORT_DYLIB_PATH` to use a specific ONNX Runtime library. Otherwise the
@@ -82,8 +86,8 @@ impl BgePassageEncoder {
     ///
     /// Returns an error if the artifacts cannot be read, fail digest verification,
     /// or cannot be loaded into the tokenizer or ONNX Runtime.
-    pub fn new(model_path: &Path, tokenizer_path: &Path) -> Result<Self, EmbeddingError> {
-        Self::with_device(model_path, tokenizer_path, EmbeddingDevice::Cpu)
+    pub fn new(model_path: &Path) -> Result<Self, EmbeddingError> {
+        Self::with_device(model_path, EmbeddingDevice::Cpu)
     }
 
     /// Open the pinned encoder on the requested device. CUDA modes profile a
@@ -93,12 +97,12 @@ impl BgePassageEncoder {
     ///
     /// Returns an error if artifacts or ONNX Runtime cannot be loaded, or if
     /// explicit CUDA cannot be verified.
-    pub fn with_device(
-        model_path: &Path,
-        tokenizer_path: &Path,
-        device: EmbeddingDevice,
-    ) -> Result<Self, EmbeddingError> {
-        let tokenizer_bytes = read_pinned(tokenizer_path, DEFAULT_TOKENIZER_BLAKE3)?;
+    pub fn with_device(model_path: &Path, device: EmbeddingDevice) -> Result<Self, EmbeddingError> {
+        verify_model(model_path)?;
+        let tokenizer_bytes = read_pinned(
+            &model_path.with_file_name("tokenizer.json"),
+            TOKENIZER_BLAKE3,
+        )?;
         let mut tokenizer = Tokenizer::from_bytes(&tokenizer_bytes)
             .map_err(|error| EmbeddingError::Tokenizer(error.to_string()))?;
         tokenizer
@@ -106,27 +110,27 @@ impl BgePassageEncoder {
             .map_err(|error| EmbeddingError::Tokenizer(error.to_string()))?;
         tokenizer.with_padding(None);
 
-        let model_bytes = read_pinned(model_path, MODEL_BLAKE3)?;
         let environment = environment()?;
         let mut fallback_warning = None;
         let (session, placement) = if device == EmbeddingDevice::Cpu {
-            (cpu_session(&environment, &model_bytes)?, Placement::Cpu)
+            (cpu_session(&environment, model_path)?, Placement::Cpu)
         } else {
             let warmup = tokenizer
-                .encode("Warm-up for BGE inference.", true)
+                .encode("Warm-up for Qwen3 inference.", true)
                 .map_err(|error| EmbeddingError::Tokenizer(error.to_string()))?;
             match cuda_session(
                 &environment,
-                &model_bytes,
+                model_path,
                 &warmup,
-                ort::ep::CUDA::default(),
+                ort::ep::CUDA::default()
+                    .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested),
             ) {
                 Ok(session) => session,
                 Err(error @ EmbeddingError::CudaUnavailable(_))
                     if device == EmbeddingDevice::Auto =>
                 {
                     fallback_warning = Some(format!("{error}; using CPU"));
-                    (cpu_session(&environment, &model_bytes)?, Placement::Cpu)
+                    (cpu_session(&environment, model_path)?, Placement::Cpu)
                 }
                 Err(error) => return Err(error),
             }
@@ -163,11 +167,11 @@ impl BgePassageEncoder {
             .take()
     }
 
-    /// Encode one passage as a 384-element unit-length vector.
+    /// Encode one passage as a 1024-element unit-length vector.
     ///
     /// # Errors
     ///
-    /// Returns an error if tokenization fails, the passage exceeds 512 tokens
+    /// Returns an error if tokenization fails, the passage exceeds 1024 tokens
     /// including special tokens, or inference fails or produces an invalid vector.
     pub fn embed_passage(
         &mut self,
@@ -182,7 +186,7 @@ impl BgePassageEncoder {
     ///
     /// # Errors
     ///
-    /// Returns an error if any passage exceeds 512 tokens including special
+    /// Returns an error if any passage exceeds 1024 tokens including special
     /// tokens, tokenization fails, or inference fails or produces an invalid vector.
     pub fn embed_passages(
         &mut self,
@@ -196,18 +200,26 @@ impl BgePassageEncoder {
             .iter()
             .map(|passage| self.encode_input(passage))
             .collect::<Result<Vec<_>, _>>()?;
-        // BGE's BERT tokenizer uses right padding with [PAD] and type ID 0.
-        pad_encodings(&mut encodings, &PaddingParams::default())
-            .map_err(|error| EmbeddingError::Tokenizer(error.to_string()))?;
+        // Left padding keeps the final EOS token at the same position in every row.
+        pad_encodings(
+            &mut encodings,
+            &PaddingParams {
+                direction: tokenizers::PaddingDirection::Left,
+                pad_id: 151643,
+                pad_token: "<|endoftext|>".to_owned(),
+                ..Default::default()
+            },
+        )
+        .map_err(|error| EmbeddingError::Tokenizer(error.to_string()))?;
 
         self.embed_encodings(&encodings)
     }
 
-    /// Encode one query with the BGE English retrieval instruction.
+    /// Encode one query with the Qwen3 English retrieval instruction.
     ///
     /// # Errors
     ///
-    /// Returns an error if the query exceeds 512 tokens including the instruction
+    /// Returns an error if the query exceeds 1024 tokens including the instruction
     /// and special tokens, tokenization fails, or inference fails or produces an
     /// invalid vector.
     pub fn embed_query(
@@ -267,8 +279,8 @@ impl BgePassageEncoder {
                     let Some(model_path) = &self.fallback_model else {
                         return Err(EmbeddingError::Runtime(error));
                     };
-                    let model = read_pinned(model_path, MODEL_BLAKE3)?;
-                    self.session = cpu_session(&self.environment, &model)?;
+                    verify_model(model_path)?;
+                    self.session = cpu_session(&self.environment, model_path)?;
                     self.placement = Placement::Cpu;
                     self.fallback_warning = Some(format!(
                         "CUDA ran out of memory at batch size one; using CPU: {error}"
@@ -304,37 +316,68 @@ fn run_embeddings(
         Tensor::from_array(([batch_size, token_count], values))
     };
 
+    let positions: Vec<i64> = encodings
+        .iter()
+        .flat_map(|encoding| {
+            let mut next = 0;
+            encoding
+                .get_attention_mask()
+                .iter()
+                .map(move |&mask| {
+                    let position = next;
+                    next += i64::from(mask);
+                    position
+                })
+        })
+        .collect();
+
     let outputs = session.run(ort::inputs! {
         "input_ids" => make_tensor(Encoding::get_ids)?,
         "attention_mask" => make_tensor(Encoding::get_attention_mask)?,
-        "token_type_ids" => make_tensor(Encoding::get_type_ids)?,
+        "position_ids" => Tensor::from_array(([batch_size, token_count], positions))?,
     })?;
 
     let shape_error = || EmbeddingError::OutputShape { token_count };
-    let hidden_state = outputs
-        .get("last_hidden_state")
+    let pooled = outputs
+        .get("embedding")
         .ok_or_else(shape_error)?;
-    let (shape, values) = hidden_state.try_extract_tensor::<f32>()?;
-    if **shape
-        != [
-            batch_size as i64,
-            token_count as i64,
-            EMBEDDING_DIMENSIONS as i64,
-        ]
-    {
+    let (shape, values) = pooled.try_extract_tensor::<f32>()?;
+    if **shape != [batch_size as i64, EMBEDDING_DIMENSIONS as i64] {
         return Err(shape_error());
     }
 
-    // Each output row starts with the CLS vector, followed by every other token.
     values
-        .chunks_exact(token_count * EMBEDDING_DIMENSIONS)
-        .map(|passage| {
-            let first_token = passage
-                .first_chunk::<EMBEDDING_DIMENSIONS>()
-                .ok_or_else(shape_error)?;
-            normalize(first_token)
-        })
+        .as_chunks::<EMBEDDING_DIMENSIONS>()
+        .0
+        .iter()
+        .map(normalize)
         .collect()
+}
+
+fn verify_model(path: &Path) -> Result<(), EmbeddingError> {
+    verify(path, MODEL_BLAKE3)?;
+    verify(&path.with_file_name("model_fp16.onnx_data"), WEIGHTS_BLAKE3)
+}
+
+pub(in crate::search) fn verify(path: &Path, expected: &'static str) -> Result<(), EmbeddingError> {
+    let mut hasher = blake3::Hasher::new();
+    fs::File::open(path)
+        .and_then(|file| hasher.update_reader(file))
+        .map_err(|source| EmbeddingError::ArtifactIo {
+            path: path.to_owned(),
+            source,
+        })?;
+    let actual = hasher
+        .finalize()
+        .to_hex();
+    if actual.as_str() != expected {
+        return Err(EmbeddingError::DigestMismatch {
+            path: path.to_owned(),
+            actual: actual.to_string(),
+            expected,
+        });
+    }
+    Ok(())
 }
 
 /// Return the verified bytes so the caller loads the same content that was hashed.
@@ -388,9 +431,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the pinned BGE model, CUDA-enabled ONNX Runtime, and a GPU"]
+    #[ignore = "requires the pinned Qwen3 model, CUDA-enabled ONNX Runtime, and a GPU"]
     fn cuda_retries_a_batch_that_exceeds_the_arena() {
-        let mut encoder = limited_cuda_encoder(256, EmbeddingDevice::Cuda);
+        let mut encoder = limited_cuda_encoder(1400, EmbeddingDevice::Cuda);
         let text = "hello ".repeat(510);
         let passages = vec![text.as_str(); 64];
         let embeddings = encoder
@@ -408,17 +451,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the pinned BGE model, CUDA-enabled ONNX Runtime, and a GPU"]
+    #[ignore = "requires the pinned Qwen3 model, CUDA-enabled ONNX Runtime, and a GPU"]
     fn cuda_memory_exhaustion_at_one_only_falls_back_in_auto() {
         let text = "hello ".repeat(510);
-        let mut explicit = limited_cuda_encoder(135, EmbeddingDevice::Cuda);
+        let mut explicit = limited_cuda_encoder(1150, EmbeddingDevice::Cuda);
         assert!(matches!(
             explicit.embed_passage(&text),
             Err(EmbeddingError::Runtime(error)) if cuda_out_of_memory(&error)
         ));
         drop(explicit);
 
-        let mut auto = limited_cuda_encoder(135, EmbeddingDevice::Auto);
+        let mut auto = limited_cuda_encoder(1150, EmbeddingDevice::Auto);
         assert!(
             auto.embed_passage(&text)
                 .is_ok()
@@ -431,16 +474,11 @@ mod tests {
         );
     }
 
-    fn limited_cuda_encoder(memory_mib: usize, device: EmbeddingDevice) -> BgePassageEncoder {
+    fn limited_cuda_encoder(memory_mib: usize, device: EmbeddingDevice) -> QwenPassageEncoder {
         let model_path =
-            PathBuf::from(std::env::var_os("HRR_BGE_MODEL").expect("set HRR_BGE_MODEL"));
-        let mut encoder = BgePassageEncoder::with_device(
-            &model_path,
-            Path::new(crate::DEFAULT_TOKENIZER_PATH),
-            EmbeddingDevice::Cpu,
-        )
-        .unwrap();
-        let model = read_pinned(&model_path, MODEL_BLAKE3).unwrap();
+            PathBuf::from(std::env::var_os("HRR_QWEN_MODEL").expect("set HRR_QWEN_MODEL"));
+        let mut encoder =
+            QwenPassageEncoder::with_device(&model_path, EmbeddingDevice::Cpu).unwrap();
         let warmup = encoder
             .encode_input("Warm up.")
             .unwrap();
@@ -448,7 +486,7 @@ mod tests {
             .with_memory_limit(memory_mib * 1024 * 1024)
             .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested);
         (encoder.session, encoder.placement) =
-            cuda_session(&encoder.environment, &model, &warmup, provider).unwrap();
+            cuda_session(&encoder.environment, &model_path, &warmup, provider).unwrap();
         if device == EmbeddingDevice::Auto {
             encoder.fallback_model = Some(model_path);
         }

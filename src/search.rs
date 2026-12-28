@@ -29,12 +29,14 @@ pub use keyword::{
     split_multi_intent_query, tokenize_simple,
 };
 pub(crate) use keyword::{IndexSnapshot, build_and_open_snapshot, open_snapshot};
+pub use vector::{
+    EMBEDDING_DIMENSIONS, VectorDocument, VectorError, VectorHit, VectorIndex, VectorOccurrence,
+};
 #[cfg(feature = "embeddings")]
 pub use vector::{
-    BgePassageEncoder, EmbeddingDevice, EmbeddingError, VectorBuildError, VectorCorpusError,
+    EmbeddingDevice, EmbeddingError, QwenPassageEncoder, VectorBuildError, VectorCorpusError,
     VectorPassageDetail,
 };
-pub use vector::{VectorDocument, VectorError, VectorHit, VectorIndex, VectorOccurrence};
 
 /// Default candidate depth per retrieval method (from `docs/SPEC.md`).
 pub const DEFAULT_CANDIDATE_LIMIT: usize = 50;

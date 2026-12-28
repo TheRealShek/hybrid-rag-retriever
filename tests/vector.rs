@@ -16,14 +16,19 @@ fn fresh_snapshot() -> PathBuf {
     std::env::temp_dir().join(format!("hrr-vector-{}-{nonce}", std::process::id()))
 }
 
-fn unit_vector(first: f32, second: f32) -> [f32; 384] {
-    let mut vector = [0.0; 384];
+fn unit_vector(first: f32, second: f32) -> [f32; hrr::EMBEDDING_DIMENSIONS] {
+    let mut vector = [0.0; hrr::EMBEDDING_DIMENSIONS];
     vector[0] = first;
     vector[1] = second;
     vector
 }
 
-fn document(tenant: &str, source: &str, path: &str, vector: [f32; 384]) -> VectorDocument {
+fn document(
+    tenant: &str,
+    source: &str,
+    path: &str,
+    vector: [f32; hrr::EMBEDDING_DIMENSIONS],
+) -> VectorDocument {
     VectorDocument {
         occurrence: VectorOccurrence {
             tenant_id: tenant.into(),
@@ -157,7 +162,7 @@ fn reopens_snapshot_and_ranks_only_eligible_chunks() {
         Err(VectorError::InvalidScope)
     ));
     assert!(matches!(
-        index.search(&[0.0; 384], "rust", &[]),
+        index.search(&[0.0; hrr::EMBEDDING_DIMENSIONS], "rust", &[]),
         Err(VectorError::InvalidVector)
     ));
     assert!(VectorIndex::create(&directory, []).is_err());
@@ -229,7 +234,12 @@ fn detects_invalid_writes_and_corrupt_rows() {
     assert!(matches!(
         VectorIndex::create(
             &directory,
-            [document("rust", "tokio", "bad.md", [f32::NAN; 384])]
+            [document(
+                "rust",
+                "tokio",
+                "bad.md",
+                [f32::NAN; hrr::EMBEDDING_DIMENSIONS]
+            )]
         ),
         Err(VectorError::InvalidVector)
     ));
@@ -238,7 +248,7 @@ fn detects_invalid_writes_and_corrupt_rows() {
     VectorIndex::create(&directory, [document("rust", "tokio", "tasks.md", unit)]).unwrap();
     let path = directory.join("vectors.f32");
     let mut bytes = fs::read(&path).unwrap();
-    assert_eq!(bytes.len(), 384 * 4);
+    assert_eq!(bytes.len(), hrr::EMBEDDING_DIMENSIONS * 4);
     assert_eq!(bytes[..4], 1.0_f32.to_le_bytes());
 
     fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
@@ -266,6 +276,69 @@ fn detects_invalid_writes_and_corrupt_rows() {
 }
 
 #[test]
+fn question_vectors_share_one_rank_and_prefer_the_passage_on_ties() {
+    use std::io::Write;
+
+    let directory = fresh_snapshot();
+    let query = unit_vector(1.0, 0.0);
+    let passage = unit_vector(0.0, 1.0);
+    VectorIndex::create(&directory, [document("rust", "book", "doc.md", passage)]).unwrap();
+    let mapping = Connection::open(directory.join("vector-map.sqlite3")).unwrap();
+    mapping
+        .execute(
+            "UPDATE occurrences SET questions_json = ?1",
+            [r#"["First?", "Second?", "Third?"]"#],
+        )
+        .unwrap();
+    assert!(VectorIndex::open(&directory).is_err());
+
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(directory.join("vectors.f32"))
+        .unwrap();
+    for vector in [passage, query, query] {
+        for value in vector {
+            file.write_all(&value.to_le_bytes())
+                .unwrap();
+        }
+    }
+    drop(file);
+
+    let index = VectorIndex::open(&directory).unwrap();
+    let hits = index
+        .search(&query, "rust", &["book"])
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].matched_question, Some("Second?"));
+    assert_eq!(hits[0].score, 1.0);
+    assert!(
+        index
+            .search(&passage, "rust", &[])
+            .unwrap()[0]
+            .matched_question
+            .is_none()
+    );
+    assert!(
+        index
+            .search(&query, "other", &[])
+            .unwrap()
+            .is_empty()
+    );
+
+    mapping
+        .execute(
+            "UPDATE occurrences SET questions_json=?1",
+            [r#"["First?", "first ?", "Third?"]"#],
+        )
+        .unwrap();
+    assert!(matches!(
+        VectorIndex::open(&directory),
+        Err(VectorError::InvalidRow)
+    ));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn shared_vector_row_keeps_both_chunk_locations() {
     let directory = fresh_snapshot();
     let query = unit_vector(1.0, 0.0);
@@ -278,9 +351,12 @@ fn shared_vector_row_keeps_both_chunk_locations() {
     mapping
         .execute(
             "INSERT INTO occurrences SELECT tenant_id, source_id, 'tasks.md', revision,
-                start_byte, end_byte, vector_row FROM occurrences",
+                start_byte, end_byte, vector_row, questions_json FROM occurrences",
             [],
         )
+        .unwrap();
+    mapping
+        .execute("ALTER TABLE occurrences DROP COLUMN questions_json", [])
         .unwrap();
     drop(mapping);
 
@@ -312,7 +388,7 @@ fn failed_snapshot_write_preserves_unrelated_files() {
     let unrelated = directory.join("unrelated.txt");
     let documents = std::iter::once_with(|| {
         fs::write(&unrelated, "keep me").unwrap();
-        document("rust", "tokio", "bad.md", [0.0; 384])
+        document("rust", "tokio", "bad.md", [0.0; hrr::EMBEDDING_DIMENSIONS])
     });
 
     assert!(matches!(
@@ -332,11 +408,9 @@ fn failed_snapshot_write_preserves_unrelated_files() {
 
 #[cfg(feature = "embeddings")]
 #[test]
-#[ignore = "requires the pinned BGE model and ONNX Runtime CPU library"]
+#[ignore = "requires the pinned Qwen3 model and ONNX Runtime CPU library"]
 fn builds_vector_snapshot_from_ingested_chunks() {
-    use std::path::Path;
-
-    use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, VectorBuildError};
+    use hrr::{QwenPassageEncoder, VectorBuildError};
 
     let root = fresh_snapshot();
     let source = root.join("source");
@@ -344,7 +418,7 @@ fn builds_vector_snapshot_from_ingested_chunks() {
     let vectors = root.join("vectors");
     fs::create_dir_all(&source).unwrap();
 
-    let passage = "Use a channel to send messages between tasks.";
+    let passage = "# Tokio channels\n\nUse a channel to send messages between tasks.";
     for number in 0..16 {
         fs::write(
             source.join(format!("background-{number:02}.txt")),
@@ -352,16 +426,11 @@ fn builds_vector_snapshot_from_ingested_chunks() {
         )
         .unwrap();
     }
-    fs::write(
-        source.join("channels.md"),
-        format!("# Tokio channels\n\n{passage}\n"),
-    )
-    .unwrap();
+    fs::write(source.join("channels.md"), format!("{passage}\n")).unwrap();
     ingest(&source, "rust", "tokio", &data).unwrap();
 
-    let model_path = PathBuf::from(std::env::var_os("HRR_BGE_MODEL").expect("set HRR_BGE_MODEL"));
-    let mut encoder =
-        BgePassageEncoder::new(&model_path, Path::new(DEFAULT_TOKENIZER_PATH)).unwrap();
+    let model_path = PathBuf::from(std::env::var_os("HRR_QWEN_MODEL").expect("set HRR_QWEN_MODEL"));
+    let mut encoder = QwenPassageEncoder::new(&model_path).unwrap();
     VectorIndex::build_from_sqlite(&data, &vectors, &mut encoder).unwrap();
     assert!(VectorIndex::build_from_sqlite(&data, &vectors, &mut encoder).is_err());
 
@@ -396,7 +465,7 @@ fn builds_vector_snapshot_from_ingested_chunks() {
             .is_empty()
     );
 
-    // Corrupt the last chunk after the first batch can already be written.
+    // Corrupt the last chunk and verify a failed build leaves no snapshot.
     let connection = rusqlite::Connection::open(data.join("corpus.sqlite3")).unwrap();
     connection
         .execute(

@@ -64,6 +64,19 @@ const SCHEMA: &str = "
             REFERENCES documents (tenant_id, source_id, relative_path)
             ON DELETE CASCADE
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS chunk_questions (
+        tenant_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        revision BLOB NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        beginner TEXT NOT NULL,
+        technical TEXT NOT NULL,
+        practical TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, source_id, relative_path, revision, chunk_index),
+        FOREIGN KEY (tenant_id, source_id, relative_path, revision, chunk_index)
+            REFERENCES chunks ON DELETE CASCADE
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS corpus_settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -323,6 +336,21 @@ pub(crate) fn save_document_and_chunks(
                     .vector_input_hash
                     .as_slice(),
             ])?;
+
+            if let Some([beginner, technical, practical]) = &chunk.questions {
+                savepoint
+                    .prepare_cached("INSERT INTO chunk_questions (tenant_id, source_id, relative_path, revision, chunk_index, beginner, technical, practical) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)")?
+                    .execute(params![
+                        key.tenant,
+                        key.source,
+                        key.relative_path,
+                        revision.as_slice(),
+                        chunk_index as i64,
+                        beginner,
+                        technical,
+                        practical
+                    ])?;
+            }
         }
     }
 
@@ -462,6 +490,7 @@ mod tests {
             content_hash: [1u8; 32],
             keyword_input_hash: [2u8; 32],
             vector_input_hash: [3u8; 32],
+            questions: None,
             has_scaffolding: false,
         };
         save_document_and_chunks(
@@ -488,6 +517,7 @@ mod tests {
             content_hash: [4u8; 32],
             keyword_input_hash: [5u8; 32],
             vector_input_hash: [6u8; 32],
+            questions: None,
             has_scaffolding: false,
         };
         let error = save_document_and_chunks(

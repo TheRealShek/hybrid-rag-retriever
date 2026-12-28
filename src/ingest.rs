@@ -1,5 +1,6 @@
 mod chunking;
 mod context;
+pub(crate) use context::valid_questions;
 mod discovery;
 mod files;
 mod parsing;
@@ -98,7 +99,7 @@ pub fn ingest_with_chunker(
     ingest_chunks(root, tenant, source, data_dir, chunker, None)
 }
 
-/// Import cached search labels with pinned BGE chunking and a 512-token index limit.
+/// Import cached BM25 labels and optional vector questions with 464-token base chunks.
 ///
 /// # Errors
 ///

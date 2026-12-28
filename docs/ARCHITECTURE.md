@@ -1,6 +1,6 @@
 # Architecture
 
-`hrr` is a single-crate Rust library with a thin `clap` CLI. Phases 1–4 (ingestion, BM25, BGE embeddings, exact vector search, weighted hybrid ranking, and evaluation) are implemented. Immutable generation publication (Phase 5) and the `axum` HTTP server (Phase 6) are planned.
+`hrr` is a single-crate Rust library with a thin `clap` CLI. Phases 1–4 (ingestion, BM25, Qwen3 embeddings, exact vector search, weighted hybrid ranking, and evaluation) are implemented. Immutable generation publication (Phase 5) and the `axum` HTTP server (Phase 6) are planned.
 
 See [SPEC.md](SPEC.md) for the full design and roadmap, [CONTEXT.md](CONTEXT.md) for terminology, [BENCHMARKS.md](BENCHMARKS.md) for hardware measurements, and [EXPERIMENTS.md](EXPERIMENTS.md) for Phase 4 tuning results.
 
@@ -86,7 +86,7 @@ flowchart LR
 | Binary & CLI | Argument parsing, exit codes, plain-text / JSON formatting | [src/main.rs](../src/main.rs), [src/cli.rs](../src/cli.rs), [src/cli/args.rs](../src/cli/args.rs), [src/cli/output.rs](../src/cli/output.rs), [src/cli/vector.rs](../src/cli/vector.rs), [src/cli/hybrid.rs](../src/cli/hybrid.rs) |
 | Ingestion | Source scanning, file integrity checks, structure parsing, scaffolding detection, token-bounded chunking and cached labels | [src/ingest.rs](../src/ingest.rs), [src/ingest/discovery.rs](../src/ingest/discovery.rs), [src/ingest/files.rs](../src/ingest/files.rs), [src/ingest/parsing.rs](../src/ingest/parsing.rs), [src/ingest/parsing/scaffolding.rs](../src/ingest/parsing/scaffolding.rs), [src/ingest/chunking.rs](../src/ingest/chunking.rs), [src/ingest/context.rs](../src/ingest/context.rs) |
 | Corpus store | SQLite schema, `corpus_settings` binding, BLAKE3 fingerprinting, occurrence text lookup | [src/corpus.rs](../src/corpus.rs), [src/corpus/read.rs](../src/corpus/read.rs) |
-| Retrieval | Tantivy BM25 + reference scorer, exact vector store + BGE ONNX encoder, weighted RRF + optional min-max convex fusion, Nemotron reranking, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/keyword/decompose.rs](../src/search/keyword/decompose.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/reranker.rs](../src/search/reranker.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
+| Retrieval | Tantivy BM25 + reference scorer, exact vector store + Qwen3 ONNX encoder, weighted RRF + optional min-max convex fusion, Nemotron reranking, dedup and packing | [src/search.rs](../src/search.rs), [src/search/keyword.rs](../src/search/keyword.rs), [src/search/keyword/bm25.rs](../src/search/keyword/bm25.rs), [src/search/keyword/decompose.rs](../src/search/keyword/decompose.rs), [src/search/vector.rs](../src/search/vector.rs), [src/search/vector/build.rs](../src/search/vector/build.rs), [src/search/vector/embedding.rs](../src/search/vector/embedding.rs), [src/search/vector/embedding/device.rs](../src/search/vector/embedding/device.rs), [src/search/fusion.rs](../src/search/fusion.rs), [src/search/hybrid.rs](../src/search/hybrid.rs), [src/search/reranker.rs](../src/search/reranker.rs), [src/search/hybrid/packing.rs](../src/search/hybrid/packing.rs) |
 | Evaluation | Question loading/validation, Recall@5, Hit@5, MRR, nDCG@5, raw vs. packed hybrid comparison | [src/eval.rs](../src/eval.rs), [src/eval/vector.rs](../src/eval/vector.rs), [src/eval/hybrid.rs](../src/eval/hybrid.rs) |
 
 ## 3. Data and freshness model
@@ -97,7 +97,7 @@ Each data directory binds one incompatible indexing configuration (via `corpus_s
 |---|---|---|---|
 | Corpus DB | `corpus.sqlite3` | Documents, original UTF-8 bytes, BLAKE3 revisions, chunk rows, `corpus_settings` | Authoritative SQLite transactions |
 | Keyword index | `keyword-index/` | Tantivy segments (lowercased simple tokenizer, numbers preserved) | `keyword-index/corpus.blake3` + `keyword-index.lock` (`flock`) + Linux `RENAME_EXCHANGE` |
-| Vector snapshot | `vectors/` (or `--snapshot`) | Contiguous little-endian 384-d `f32` rows (`vectors.f32`) + row map (`vector-map.sqlite3`) | Corpus + encoder fingerprint checked in the same SQLite read as passage resolution |
+| Vector snapshot | `vectors/` (or `--snapshot`) | Contiguous little-endian 1,024-d `f32` rows (`vectors.f32`) + row map (`vector-map.sqlite3`) | Corpus + encoder fingerprint checked in the same SQLite read as passage resolution |
 
 > Note: Copied data directories without `keyword-index.lock` need a writable parent directory so the lock file can be created.
 
@@ -136,7 +136,7 @@ The parser keeps introductory prose, headings, and following code examples as se
 
 Default settings: `512` max tokens (`CHUNKER_VERSION = 5`, including trimmed context prefix capped at 25% and special tokens), `0` overlap, and heading context indexed for **both BM25 and vectors** (`--no-keyword-context` opts BM25 out).
 
-With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. Per-document label content participates in ingest freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
+With `--context-labels`, the [context module](../src/ingest/context.rs) applies frozen labels after 464-token base chunking. It stores the accepted label with the heading context in `context_prefix`, recounts the full input against 512 tokens, and updates both input hashes before writing a chunk. The optional `chunk_questions` rows share the chunk’s tenant, source, revision, path and index. They cascade on deletion. Questions affect vector freshness and labels affect keyword freshness. [Local generation](../scripts/generate-context-labels.py) runs separately from the SQLite write transaction.
 
 ```mermaid
 flowchart LR
@@ -148,7 +148,9 @@ flowchart LR
     Split -->|Yes| Bal["Balanced split (ceil(tokens / usable_budget)): sentences or blank-lines/lines/UTF-8 tokens"]
     Bal --> Batch
     Batch --> Cite["Citation: revision, full heading path, contiguous range"]
-    Batch --> Input["Full context prefix + optional label + passage"]
+    Batch --> Input["Heading and passage"]
+    Input --> Keyword["BM25 with optional search label"]
+    Input --> Vector["Passage vector and optional three question vectors"]
 ```
 
 ### 4.3 Keyword search (Phase 2)
@@ -172,17 +174,17 @@ For standalone BM25, `--explain` opens a pinned (`ReloadPolicy::Manual`) snapsho
 
 ### 4.4 Embeddings and vector search (Phase 3)
 
-With `--features embeddings`, `BgePassageEncoder` loads the pinned `tokenizer.json` and ONNX export via `ort`. Passages are right-padded to the longest sequence in the batch; queries prepend BGE's retrieval instruction before tokenization.
+With `--features embeddings`, `QwenPassageEncoder` loads the pinned `tokenizer.json` and ONNX export via `ort`. The encoder uses Qwen3-Embedding-0.6B with its own tokenizer and a 1,024-token input limit. The WordPiece tokenizer used in chunking and context packing stays independent. The [setup script](../scripts/setup-assets.sh) prepares a graph that returns only the final token vector per input. See the [inference contract](SPEC.md#local-inference).
 
 ```mermaid
 flowchart TD
-    subgraph Encode["BGE Encoding (ort)"]
+    subgraph Encode["Qwen3 Encoding (ort)"]
         Passages["Passage batch"] --> Tok["Tokenize with special tokens & validate length"]
-        Query["Single query"] --> Instr["Prepend BGE retrieval instruction"]
+        Query["Single query"] --> Instr["Prepend Qwen3 retrieval instruction"]
         Instr --> Tok
-        Tok --> Pad["Right-pad & build IDs, mask, type IDs"]
+        Tok --> Pad["Left-pad and build IDs, masks and positions"]
         Pad --> Run["Run ONNX model (CPU or CUDA)"]
-        Run --> Pool["CLS pooling (first token) + L2 normalize (384-d)"]
+        Run --> Pool["Last-token pooling (EOS) + L2 normalize (1,024-d)"]
     end
 
     subgraph Device["Execution Provider Selection"]
@@ -194,21 +196,22 @@ flowchart TD
     end
 ```
 
-`hrr build-vectors` streams chunks from one SQLite read transaction, embeds context + passage text in bounded batches, and writes a fresh `vectors.f32` and `vector-map.sqlite3`. Search loads and validates rows, filters eligible tenant/source occurrences *before* scoring, computes dot products on CPU (cosine similarity for unit vectors), and keeps the top 50 in a bounded heap.
+`hrr build-vectors` streams chunks from one SQLite read transaction, groups similar byte lengths within bounded windows, embeds context + passage text in batches of 8 by default, and writes a fresh `vectors.f32` and `vector-map.sqlite3`. Search loads and validates rows, filters eligible tenant/source occurrences *before* scoring, computes dot products on CPU (cosine similarity for unit vectors), and keeps the top 50 in a bounded heap.
 
 ```mermaid
 flowchart LR
     SQL["SQLite chunks (1 read tx)"] --> Batch["Embed in batches"]
     Batch --> Snap["Write vectors.f32 + vector-map.sqlite3"]
-    Snap --> Load["Load & validate finite 384-d rows"]
+    Snap --> Load["Load & validate finite 1,024-d rows"]
     Load --> Scope["Filter tenant & optional sources"]
     QVec["Query vector"] --> Dot["CPU dot product over eligible rows"]
     Scope --> Dot
-    Dot --> Top["Bounded heap (top 50)"]
+    Dot --> Best["Maximum score per occurrence"]
+    Best --> Top["Bounded heap (top 50)"]
     Top --> Res["Verify fingerprint & load original bytes"]
 ```
 
-For standalone vector search, `--explain` loads passage metadata alongside the text and reports how far each similarity falls below the best match. A small gap means the model scored two passages similarly. It says nothing about whether either contains the answer.
+For question-enriched chunks the mapping stores the first row and three question texts. The heading and passage vector excludes the BM25 label. Three consecutive question vectors follow it. The highest score wins before top-50 selection. For standalone vector search, `--explain` identifies the winning question when applicable, loads passage metadata alongside the text and reports how far each similarity falls below the best match. A small gap means the model scored two passages similarly. It says nothing about whether either contains the answer.
 
 ### 4.5 Hybrid ranking and packing (Phase 4)
 
@@ -226,9 +229,9 @@ flowchart TD
     Group --> Pack["Pack whole passages into --budget tokens"]
 ```
 
-Hybrid search and eval require `--features embeddings`. Nemotron scores the query and each original passage as a single sequence using NVIDIA's `question:{query} \n \n passage:{text}` template. The Nemotron tokenizer caps the combined input at 1,024 tokens. The model processes similar lengths together in left-padded batches of up to two, longest first. The scorer maps the logits back to the original occurrences and stably sorts only the requested prefix. BGE still counts the packed context.
+Hybrid search and eval require `--features embeddings`. Nemotron scores the query and each original passage as a single sequence using NVIDIA's `question:{query} \n \n passage:{text}` template. The Nemotron tokenizer caps the combined input at 1,024 tokens. The model processes similar lengths together in left-padded batches of up to two, longest first. The scorer maps the logits back to the original occurrences and stably sorts only the requested prefix. The chunking tokenizer counts packed context tokens.
 
-[Asset setup](../scripts/setup-reranker.py) keeps the tokenizer, FP32 graph and external weights under `${XDG_DATA_HOME:-$HOME/.local/share}/hrr/models/llama-nemotron-rerank-1b-v2/`. The CUDA graph uses FP16 embedding and projection weights with FP32 attention, normalization, pooling and scoring. The reranker limits its CUDA memory arena to 3,840 MiB. Other GPU allocations, including BGE and the CUDA runtime, are separate. The Rust loader verifies each artifact by BLAKE3 and profiles a synthetic CUDA warm-up before processing real text.
+[Asset setup](../scripts/setup-reranker.py) keeps the tokenizer, FP32 graph and external weights under `${XDG_DATA_HOME:-$HOME/.local/share}/hrr/models/llama-nemotron-rerank-1b-v2/`. The CUDA graph uses FP16 embedding and projection weights with FP32 attention, normalization, pooling and scoring. The reranker limits its CUDA memory arena to 3,840 MiB. Other GPU allocations, including Qwen3 and the CUDA runtime, are separate. The Rust loader verifies each artifact by BLAKE3 and profiles a synthetic CUDA warm-up before processing real text.
 
 ### 4.6 Evaluation harness (Phases 2–4)
 

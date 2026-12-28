@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use ort::session::Session;
@@ -8,7 +7,7 @@ use tokenizers::{Encoding, Tokenizer, TruncationParams};
 use super::vector::embedding::device::{
     Placement, cuda_out_of_memory, environment, profiled_session,
 };
-use super::vector::embedding::read_pinned;
+use super::vector::embedding::{read_pinned, verify};
 use super::{EmbeddingDevice, EmbeddingError, HybridPassage};
 
 const TOKENIZER: &str = "51e63f3c7d58ec06403bc442606644976fb4b92b45171faebcd67927d8a437eb";
@@ -55,7 +54,7 @@ impl Nemotron {
             verify(&graph, CUDA_GRAPH)?;
             verify(&root.join("cuda.data"), CUDA_DATA)?;
             let sample = encode(&tokenizer, "warmup", "test passage")?;
-            // Bound the reranker arena so BGE and the display retain headroom on a 6 GiB GPU.
+            // Bound the reranker arena so Qwen3 and the display retain headroom on a 6 GiB GPU.
             let provider = ort::ep::CUDA::default()
                 .with_memory_limit(3840 * 1024 * 1024)
                 .with_arena_extend_strategy(ort::ep::ArenaExtendStrategy::SameAsRequested);
@@ -186,27 +185,6 @@ fn apply_scores(passages: &mut [HybridPassage], scores: Vec<f32>) {
         b.score()
             .total_cmp(&a.score())
     });
-}
-
-fn verify(path: &Path, expected: &'static str) -> Result<(), EmbeddingError> {
-    let mut hasher = blake3::Hasher::new();
-    File::open(path)
-        .and_then(|file| hasher.update_reader(file))
-        .map_err(|source| EmbeddingError::ArtifactIo {
-            path: path.to_owned(),
-            source,
-        })?;
-    let actual = hasher
-        .finalize()
-        .to_hex();
-    if actual.as_str() != expected {
-        return Err(EmbeddingError::DigestMismatch {
-            path: path.to_owned(),
-            actual: actual.to_string(),
-            expected,
-        });
-    }
-    Ok(())
 }
 
 fn cpu(root: &Path) -> Result<Session, EmbeddingError> {

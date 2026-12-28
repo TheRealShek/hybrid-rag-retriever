@@ -1,5 +1,7 @@
 # Benchmarks
 
+The Phase 3 timings below used BGE-small. Current builds use [Qwen3-Embedding-0.6B](SPEC.md#local-inference).
+
 Recorded performance baselines for `hrr`, with immutable machine-readable run records under `experiments/results/bench/` and `experiments/results/eval/`. Heavy raw eval outputs (full candidate lists) and scratch snapshots live in gitignored `.hrr/runs/<run-id>/`.
 
 ## Phase 3: CPU vs. CUDA inference baseline

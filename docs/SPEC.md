@@ -14,7 +14,7 @@ We’ll spend roughly 60% of the project on retrieval and 40% on operating it re
 
 Start with a few thousand chunks from real technical documentation. Use the Rust Book, Cargo Book and Rust Reference as the reference workload. The engine accepts Markdown and plain text without relying on Rust-specific conventions.
 
-Target 100,000 chunks on one Linux machine with local storage. Stress-test at one million. These are experiment sizes, not measured capacity. At 384 dimensions, one million vectors of 32-bit floats take 1.536 GB before text, indexes, model weights or concurrent updates.
+Target 100,000 chunks on one Linux machine with local storage. Stress-test at one million. These are experiment sizes, not measured capacity. At 1,024 dimensions, one million vectors of 32-bit floats take 4.096 GB before text, indexes, model weights or concurrent updates.
 
 A Rust library owns ingestion, search and evaluation. Build the `hrr` CLI with clap first. Add an axum HTTP service in a single process once the library works. Both interfaces use the same retrieval code.
 
@@ -46,7 +46,7 @@ Abort publication if the root is unavailable, traversal fails or files change du
 1. Parse documents and split them into chunks using document structure. Keep the original text and its source location.
 2. Extract the document title and enclosing headings where available. Build index text separately for keyword and vector search so we can test context independently.
 3. Hash chunk content with BLAKE3. Compare the inputs to each indexing step with the last successful run. Reuse unchanged work.
-4. Embed changed inputs locally with BGE-small-en-v1.5. Store metadata in SQLite through rusqlite, keyword entries in Tantivy and vectors in our own exact search store.
+4. Embed all indexed passages locally with Qwen3-Embedding-0.6B on each snapshot build. Store metadata in SQLite through rusqlite, keyword entries in Tantivy and vectors in our own exact search store.
 5. Publish the updated corpus only when all three stores agree. Searches already in progress continue to use one consistent version.
 
 Store original UTF-8 bytes and half-open byte ranges `[start, end)` for citations and labels. Use the file hash as its revision. Identify a chunk occurrence by tenant, source, relative path, revision and range. Keep generated prefixes separate from original ranges. Hash length-delimited inputs and version the parser, chunker, context policy, tokenizer and model settings so cache keys change with behavior.
@@ -55,7 +55,7 @@ Store original UTF-8 bytes and half-open byte ranges `[start, end)` for citation
 
 Use [pulldown-cmark’s offset iterator](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/struct.Parser.html#method.into_offset_iter) for Markdown headings, paragraphs, lists and code blocks. Treat blank lines as paragraph breaks in plain text. Prefer the first level-one heading for the title, otherwise use the filename. Preserve code and punctuation in the original text.
 
-Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.from_file.html) with the model’s pinned `tokenizer.json`. Disable automatic truncation. Count each assembled input again after splitting. Use tokenizer offsets on valid UTF-8 boundaries for hard splits. Reserve at most 25% of the chunk limit for context, trimming even the nearest heading if necessary. Avoid repeating the title.
+Use [Hugging Face tokenizers](https://docs.rs/tokenizers/latest/tokenizers/fn.from_file.html) with the tracked WordPiece `tokenizer.json` for chunking and packing. Disable automatic truncation. Count each assembled input again after splitting. Use tokenizer offsets on valid UTF-8 boundaries for hard splits. Reserve at most 25% of the chunk limit for context, trimming even the nearest heading if necessary. Avoid repeating the title.
 
 **Current default:** structure-aware, section-planned chunking (`CHUNKER_VERSION = 5`) with `512` max tokens (including title, heading path, and special tokens), `0` overlap, and heading context indexed for both BM25 and vectors (pass `--no-keyword-context` for body-only BM25). Legacy data directories created without `corpus_settings` also default to `keyword_context = true`. Historical ablation comparisons (including the earlier `256`-token + both-index baseline and Phase 4's vector-only heading-context ablation) live in [EXPERIMENTS.md](EXPERIMENTS.md).
 
@@ -67,7 +67,7 @@ Section planning runs per heading/rule-delimited section after filtering parser-
 - Oversized prose and code blocks split around balanced `ceil(tokens / usable_budget)` targets (sentence boundaries for prose; blank-line breaks, then line boundaries, then UTF-8-safe token offsets for code, keeping opening fences on fragment 1, `code_language` labels on continuations, and rebalancing closing-fence tails). Optional `--overlap-tokens` applies to consecutive prose chunks only and never crosses code blocks (including unlabeled oversized code fragments).
 - A single sequential `encode_batch_serial` pass verifies every assembled input (including context, language labels, and special tokens) and repairs any non-additive boundary-merge overflow so the `max_tokens` ceiling is never exceeded.
 
-Ingestion scans and sorts relative paths on one coordinator thread, reads bounded batches (flushing before crossing 64 files or 16 MiB; oversized single files run alone), skips unchanged documents by BLAKE3 revision and config hash before dispatching parse/tokenize work, processes changed files in a bounded worker pool (up to 8 threads sharing one immutable `tokenizers::Tokenizer` using sequential per-worker tokenization to avoid nested Rayon pools, with per-file error isolation), writes SQLite in deterministic sorted path order inside one `Immediate` transaction, and frees batch buffers before the next batch. Tantivy `v3` rebuilds once after commit (accepting both canonical and legacy raw-text hashes so older databases never misclassify headings as search labels). Chunking, `Chunk::index_text()` (preserving plain-text literals via `has_scaffolding`), context labels, Tantivy BM25 `v3`, BM25 `--explain`, and vector snapshot builds (`hrr-vector-v2`) all share the same canonical scaffolding-stripped body text (`CachedDocScaffolding`).
+Ingestion scans and sorts relative paths on one coordinator thread, reads bounded batches (flushing before crossing 64 files or 16 MiB; oversized single files run alone), skips unchanged documents by BLAKE3 revision and config hash before dispatching parse/tokenize work, processes changed files in a bounded worker pool (up to 8 threads sharing one immutable `tokenizers::Tokenizer` using sequential per-worker tokenization to avoid nested Rayon pools, with per-file error isolation), writes SQLite in deterministic sorted path order inside one `Immediate` transaction, and frees batch buffers before the next batch. Tantivy `v3` rebuilds once after commit (accepting both canonical and legacy raw-text hashes so older databases never misclassify headings as search labels). Chunking, `Chunk::index_text()` (preserving plain-text literals via `has_scaffolding`), context labels, Tantivy BM25 `v3`, BM25 `--explain`, and vector snapshot builds (`hrr-vector-v3`) all share the same canonical scaffolding-stripped body text (`CachedDocScaffolding`).
 
 When space is tight, preserve the nearest heading first and shorten the rest of the indexed path. Keep the full path for citations.
 
@@ -99,19 +99,25 @@ Reuse embeddings only within a tenant when the complete embedding input, model r
 
 A passage saying “the value is dropped when the last owner goes away” may never mention `Rc<T>`. If the heading names `Rc<T>`, include that heading in the index text. Return the original passage with its source. Count the prefix against the embedding model’s input limit.
 
-Inspired by [Anthropic’s Contextual Retrieval](https://www.anthropic.com/research/contextual-retrieval), `hrr ingest --context-labels PATH` adds a short cached search label to each chunk. The mode uses the pinned BGE tokenizer, zero overlap and 464-token base chunks. The vector input uses the label, title and headings, then original body. The complete input, including code framing and special tokens, fits within 512 tokens. BM25 scores heading context and passage in one field and the fitted label in another. The chunk score is `BM25(heading + passage) + 0.25 × BM25(label)`. A chunk may match either field. An unlabeled chunk contributes only the passage field score. Ingest shortens overlong labels at word boundaries and fails the import if a matching nonempty label cannot fit. Reranking, packing and citations use the original text.
+Use `--context-labels` with a cache generated from the same 464-token base chunks. Local Ollama runs `qwen3.5:4b` on one passage at a time, producing a short BM25 label and three standalone questions in one structured response. The generator retries malformed output and resumes matching cache rows for the same model and prompt recipe.
 
-Generate labels from a heading-only data directory built at 464 tokens. Run the generator with local Ollama and `qwen3.5:4b` installed. The script resumes its own cache for the same model digest and prompt recipe. Keep the finished JSONL to repeat enriched ingestion offline.
+BM25 indexes the original body, headings and fitted label in separate fields. It never indexes the questions. The label is trimmed at word boundaries to fit a 512-token WordPiece budget including the heading, body and code framing. Ingest rejects missing labels and labels that cannot fit.
+
+With `questions`, vector indexing embeds the heading and passage together without the label, then each question separately without a query instruction. The highest of the four cosine scores gives the passage one rank. Ties favor the passage, then the earlier question. Legacy label-only records keep one vector with the label prepended. Reranking, packing and citations use the original text.
+
+Rebuild the one-book test index in a fresh data directory after [asset setup](../README.md#vector-and-hybrid-search). Keep the generated JSONL for offline ingestion.
 
 ```bash
-cargo run --locked -- --data-dir .hrr/context-base ingest ./docs --tenant demo --source project-docs --max-tokens 464
+source "${XDG_DATA_HOME:-$HOME/.local/share}/hrr/env.sh"
+cargo build --release --locked --features embeddings
+target/release/hrr --data-dir .hrr/context-base ingest corpora/rust-lang-book --tenant workspace-a --source rust-book --max-tokens 464
 ollama pull qwen3.5:4b
-python3 scripts/generate-context-labels.py --db .hrr/context-base/corpus.sqlite3 --out .hrr/labels.jsonl
-cargo run --locked -- --data-dir .hrr/context-labeled ingest ./docs --tenant demo --source project-docs --context-labels .hrr/labels.jsonl
-cargo run --locked --features embeddings -- --data-dir .hrr/context-labeled build-vectors
+python3 scripts/generate-context-labels.py --db .hrr/context-base/corpus.sqlite3 --out .hrr/rust-book/labels.jsonl
+target/release/hrr --data-dir .hrr/rust-book ingest corpora/rust-lang-book --tenant workspace-a --source rust-book --context-labels .hrr/rust-book/labels.jsonl
+target/release/hrr --data-dir .hrr/rust-book build-vectors --device auto
 ```
 
-Each JSONL row carries `source_id`, `relative_path`, `start_byte`, `end_byte`, `content_hash` (hex BLAKE3 of the body), `heading` (the full heading path joined with ` > `, or the base prefix for headingless text), and a single-line `label`. Identical prompt inputs can share a label across tenants. A change to a document’s labels invalidates its saved ingest configuration. Corpus fingerprints reflect the final rendered text. BM25 index freshness also checks the index format, so a single-field index rebuilds automatically from SQLite on the next CLI ingest, BM25 or hybrid search, or evaluation that uses BM25. For corpus-wide comparisons, use a separate data directory and pass the cache on each scope’s ingest.
+Each JSONL row carries `source_id`, `relative_path`, `start_byte`, `end_byte`, `content_hash` (hex BLAKE3 of the body), `heading` (the full heading path joined with ` > `, or the base prefix for headingless text), a single-line `label`, and optionally `questions` (three distinct single-line questions in beginner, technical and practical order). Identical prompt inputs can share a label across tenants. Label and question changes invalidate the document’s ingest configuration. With question triples, a label change affects only keyword freshness and a question change affects only vector freshness. Corpus fingerprints reflect the final rendered text. BM25 index freshness also checks the index format, so a single-field index rebuilds automatically from SQLite on the next CLI ingest, BM25 or hybrid search, or evaluation that uses BM25. For corpus-wide comparisons, use a separate data directory and pass the cache on each scope’s ingest.
 
 The [full-corpus benchmark](EXPERIMENTS.md#cached-llm-search-labels) compares matched boundaries and the 512-token heading-only default.
 
@@ -121,7 +127,7 @@ The [full-corpus benchmark](EXPERIMENTS.md#cached-llm-search-labels) compares ma
 
 Use one local data directory per indexing configuration. A `corpus_settings` table binds per-directory indexing settings (such as `keyword_context`, defaulting to `true` for legacy corpora without the table) and rejects mixed settings in the same data directory.
 
-Vectors are stored as contiguous little-endian 384-element `f32` rows in `vectors.f32`, with a separate SQLite occurrence mapping (`vector-map.sqlite3`) holding tenant IDs, source IDs, and chunk locations in a fresh directory (`vectors/` by default). The library accepts already-computed embeddings or streams chunks from one SQLite read transaction to build a snapshot in bounded batches. Search loads rows and eligible references per tenant/source into memory, fetches original passage text only for selected results, and rejects invalid offsets, wrong dimensions, missing references, and non-finite values. Both `hrr search` and `hrr eval` verify the snapshot’s corpus + encoder fingerprint against the same SQLite read used to load passages or evidence labels.
+Vectors are stored as contiguous little-endian 1,024-element `f32` rows in `vectors.f32`, with a separate SQLite occurrence mapping (`vector-map.sqlite3`) holding tenant IDs, source IDs, and chunk locations in a fresh directory (`vectors/` by default). The library accepts already-computed embeddings or streams chunks from one SQLite read transaction to build a snapshot in bounded batches. Search loads rows and eligible references per tenant/source into memory, fetches original passage text only for selected results, and rejects invalid offsets, wrong dimensions, missing references, and non-finite values. Both `hrr search` and `hrr eval` verify the snapshot’s corpus + encoder fingerprint against the same SQLite read used to load passages or evidence labels.
 
 ### Planned publication model (Phase 5)
 
@@ -147,7 +153,7 @@ On restart, use only the committed active ID. Ignore abandoned staging directori
 5. Deduplicate results and fit the selected passages into the caller’s token budget. Preserve source attribution.
 6. With `--explain`:
    - **BM25** reports analyzed query terms, per-term real scorer contributions (separating `index_text` and boosted `search_label` scores without inventing split scores inside `index_text`), absent terms, heading/context/body/code-language presence, whether keyword context was indexed, and `keyword_ms`.
-   - **Vector** reports exact cosine similarity, `gap_from_top`, stored headings, `context_prefix`, optional `code_language`, `token_count`, byte length, `embedding_ms`, and `vector_ms` (no fabricated per-term semantic attribution).
+   - **Vector** reports the winning `matched_question` (null when the passage wins), exact cosine similarity, `gap_from_top`, stored headings, vector `context_prefix`, optional `code_language`, stored WordPiece `token_count` including any fitted label, byte length, `embedding_ms`, and `vector_ms` (no fabricated per-term semantic attribution).
    - **Hybrid** shows each result’s source, rank in each list, fusion score and token count. Report time spent embedding the query, searching each index and combining results.
 
 Implement a small reference BM25 scorer to learn how term frequency, document frequency and length normalization affect ranking. Use Tantivy for the serving path.
@@ -158,23 +164,25 @@ Implement a small reference BM25 scorer to learn how term frequency, document fr
 - For exact search, compute a dot product over L2-normalized vectors, equivalent to cosine similarity. Scan only eligible occurrences, retaining the best 50 in a bounded heap. Shared vectors keep separate occurrence IDs.
 - Take 50 candidates per method. Default to `--fusion rrf` with finite nonnegative weights via `--bm25-weight` and `--vector-weight` (default 1, at least one positive) and positive finite `--rrf-k` (default 60). Select min-max with `--fusion minmax` or `--alpha` alone. Min-max uses `--alpha 0.5` by default (`alpha` in `0.0..=1.0`, weight on BM25, vector gets `1 - alpha`). Normalize scores within each list to `[0, 1]` using its min and max. Single-item or constant-score lists map every hit to `1.0`, and missing hits contribute `0.0`. Reject mixing RRF and min-max flags. A zero-weight list contributes no candidates. Merge by occurrence ID. Order each list by descending score, then ascending source ID, relative path and byte range, including ties at the cutoff. Compare depths 10, 50 and 100 on development questions.
 - Save the ranked lists before deduplication for evaluation. For delivery, keep the highest-ranked occurrence of identical original text and attach other eligible citations from the fused candidate list. Do not merge passages merely because they overlap.
-- Walk the deduplicated list until the result limit or candidate list is exhausted. Skip whole passages that do not fit and try later ones. Count the joined original passages separated by two newlines with the pinned tokenizer, without model special tokens. Return that text and its count. Citations and transport metadata are separate. This budget estimates context size for BGE. A downstream generator must check its own tokenizer. Return an empty list when nothing fits.
+- Walk the deduplicated list until the result limit or candidate list is exhausted. Skip whole passages that do not fit and try later ones. Count the joined original passages separated by two newlines with the pinned tokenizer, without model special tokens. Return that text and its count. Citations and transport metadata are separate. This budget uses the same WordPiece tokenizer as chunking. A downstream generator must check its own tokenizer. Return an empty list when nothing fits.
 
 Hybrid search and hybrid eval require `--features embeddings` and the Nemotron assets. Override the prefix size with `--rerank-depth` (1 to 100, capped by the available candidates). Reranked results use raw relevance logits for `score` and retain `fusion_score`. Unscored backfill retains its original score. Scores from these two groups are on different scales. Eval measures the new order before and after packing and includes text resolution and reranking in raw reranked latency.
 
 ## Local inference
 
-The optional `embeddings` library feature verifies the bundled tokenizer and the ONNX artifact by BLAKE3, then encodes passage batches and individual queries on CPU or CUDA. See [reference tests](../README.md#reference-tests) and [CUDA inference](../README.md#cuda-inference) for artifact setup and verification commands.
+The optional `embeddings` library feature verifies the Qwen tokenizer, graph and external weights by BLAKE3, then encodes passage batches and individual queries on CPU or CUDA. See [reference tests](../README.md#reference-tests) and [CUDA inference](../README.md#cuda-inference) for artifact setup and verification commands.
 
 Use ONNX Runtime directly through Rust’s `ort` crate. Handle tokenization, batching, tensor inputs, pooling when the model requires it and normalization in the embedding pipeline.
 
 The CLI accepts `--device cpu|cuda|auto` on `build-vectors`, vector or hybrid search, and eval when it requests vector or hybrid retrieval. CPU inference works without CUDA. Exact vector scoring runs on CPU. The device setting does not affect snapshot compatibility.
 
-Pin the local ONNX artifact, tokenizer and [BGE-small-en-v1.5 model revision](https://huggingface.co/BAAI/bge-small-en-v1.5) by digest. Use the model card’s English retrieval instruction on queries only, including its trailing space, `Represent this sentence for searching relevant passages: `. Reject queries exceeding 512 tokens including instruction and special tokens. Use the export’s declared input names and types, attention masks and batch padding. Select the first token of the last hidden state, then L2-normalize once. Reject an unexpected output shape, zero norm or non-finite output. Verify against fixed reference texts and vectors before indexing.
+[Asset setup](../scripts/setup-assets.sh) pins the [Qwen tokenizer](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B/tree/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3) and [FP16 ONNX export](https://huggingface.co/onnx-community/Qwen3-Embedding-0.6B-ONNX/tree/c25a394dd583836952667c12f008335071b3f43d/onnx). It removes the unused decoder cache and selects the last hidden state at the final token. Set `HRR_QWEN_MODEL` to the resulting `encoder.onnx`. The encoder prepends `Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:` to queries only, with a literal newline before `Query:`. The tokenizer appends EOS. Reject inputs exceeding 1,024 Qwen tokens, including the instruction and EOS. Left-pad batches, mask the padding and count positions from zero for real tokens. L2-normalize each 1,024-element output and reject invalid shapes, zero norms and non-finite results. Compare CPU and CUDA outputs to PyTorch references.
 
-Default to CPU. For CUDA, check [runtime compatibility](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html), enable [registration errors](https://docs.rs/ort/latest/ort/ep/struct.ExecutionProviderDispatch.html#method.error_on_failure) and verify GPU execution with a profiled warm-up. Report actual placement, including mixed execution. Explicit `cuda` fails if acceleration is unavailable. In `auto`, warn and retry on CPU if CUDA is unavailable. Vector builds default to batches of 16 and accept `--batch-size` from 1 to 64. On GPU memory exhaustion halve the failed batch down to one, then fall back only in `auto`. Fail other inference errors without publishing. Never label a fallback run as a GPU benchmark.
+Snapshots use `hrr-vector-v3` and bind the corpus, graph, weights, tokenizer and query instruction. Rebuild older snapshots in a fresh directory. The builder sorts windows of up to 16 batches (at most 1,024 passages or 4,096 embedding inputs) by input byte length to limit padding. Each vector retains its original tenant, source, revision and byte range.
 
-Prepare the [Nemotron reranker](https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2) with `uv run scripts/setup-reranker.py`. The script verifies the [pinned ONNX export](https://huggingface.co/cstr/llama-nemotron-rerank-1b-v2-ONNX/tree/95ac12933280c08073233eccd72cb8f7c8c040de) and prepares mixed precision for CUDA. CPU uses FP32. Both use one session per command and follow the same device selection and fallback rules as BGE. Missing or corrupt assets fail the requested rerank. No corpus or vector snapshot changes are needed.
+Default to CPU. For CUDA, check [runtime compatibility](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html), enable [registration errors](https://docs.rs/ort/latest/ort/ep/struct.ExecutionProviderDispatch.html#method.error_on_failure) and verify GPU execution with a profiled warm-up. Report actual placement, including mixed execution. Explicit `cuda` fails if acceleration is unavailable. In `auto`, warn and retry on CPU if CUDA is unavailable. Vector builds default to batches of 8 and accept `--batch-size` from 1 to 64. On GPU memory exhaustion halve the failed batch down to one, then fall back only in `auto`. Fail other inference errors without publishing. Never label a fallback run as a GPU benchmark.
+
+Prepare the [Nemotron reranker](https://huggingface.co/nvidia/llama-nemotron-rerank-1b-v2) with `uv run scripts/setup-reranker.py`. The script verifies the [pinned ONNX export](https://huggingface.co/cstr/llama-nemotron-rerank-1b-v2-ONNX/tree/95ac12933280c08073233eccd72cb8f7c8c040de) and prepares mixed precision for CUDA. CPU uses FP32. Both use one session per command and follow the same device selection and fallback rules as Qwen3. Missing or corrupt assets fail the requested rerank. No corpus or vector snapshot changes are needed.
 
 Benchmark on the development machine with an i7-12650H, 16 GB RAM and an RTX 3060 Laptop GPU with 6 GB VRAM. Verify runtime compatibility before testing CUDA. Compare cold starts, warm single-query latency, ingestion throughput, peak RAM and VRAM, numerical differences and retrieval quality. Try batches of 1, 8, 16, 32 and 64 where memory permits.
 
@@ -253,7 +261,7 @@ Verify tenant isolation with competing high-ranking passages from another tenant
 
 ### Isolated Cargo evaluation
 
-The [runner](../evals/isolated/run.py) copies 13 tracked Cargo and Rust Book documents into a temporary directory under `.hrr/`. They have no evidence labels in the main benchmark, though its index includes them. This is a diagnostic set, not an unseen test. After the README’s BGE and Nemotron setup, run from the repository root:
+The [runner](../evals/isolated/run.py) copies 13 tracked Cargo and Rust Book documents into a temporary directory under `.hrr/`. They have no evidence labels in the main benchmark, though its index includes them. This is a diagnostic set, not an unseen test. After the README’s Qwen3 and Nemotron setup, run from the repository root:
 
 ```sh
 source "${XDG_DATA_HOME:-$HOME/.local/share}/hrr/env.sh"
@@ -305,7 +313,7 @@ Resume at the first unchecked item. Before each phase, walk through one example,
 
 ### Phase 3. Embeddings and vector search
 
-- [x] Run one passage through pinned BGE on CPU and compare its normalized vector with a PyTorch reference.
+- [x] Run one passage through pinned Qwen3 on CPU and compare its normalized vector with a PyTorch reference.
 - [x] Verify padded passage batches and instructed queries against PyTorch on CPU.
 - [x] Add optional CUDA inference and test device fallback.
 - [x] Persist supplied vectors and run scoped exact search in the library.

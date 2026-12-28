@@ -6,7 +6,7 @@ pub(super) mod embedding;
 #[cfg(feature = "embeddings")]
 pub use build::{VectorBuildError, VectorCorpusError, VectorPassageDetail};
 #[cfg(feature = "embeddings")]
-pub use embedding::{BgePassageEncoder, EmbeddingDevice, EmbeddingError};
+pub use embedding::{EmbeddingDevice, EmbeddingError, QwenPassageEncoder};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};
@@ -21,7 +21,8 @@ use rusqlite::{Connection, OpenFlags, params};
 use super::{DEFAULT_CANDIDATE_LIMIT, compare_ranked_hits};
 use crate::corpus::ChunkLocation;
 
-pub(crate) const EMBEDDING_DIMENSIONS: usize = 384;
+/// Width of the normalized Qwen3-Embedding-0.6B output.
+pub const EMBEDDING_DIMENSIONS: usize = 1024;
 const ROW_BYTES: usize = EMBEDDING_DIMENSIONS * size_of::<f32>();
 const MAPPING_FILE: &str = "vector-map.sqlite3";
 const VECTORS_FILE: &str = "vectors.f32";
@@ -34,6 +35,7 @@ const SCHEMA: &str = "
         start_byte INTEGER NOT NULL CHECK (start_byte >= 0),
         end_byte INTEGER NOT NULL CHECK (end_byte > start_byte),
         vector_row INTEGER NOT NULL CHECK (vector_row >= 0),
+        questions_json TEXT,
         PRIMARY KEY (tenant_id, source_id, relative_path, revision, start_byte, end_byte)
     ) STRICT;";
 
@@ -51,6 +53,9 @@ pub struct VectorDocument {
 pub struct VectorHit<'a> {
     pub occurrence: &'a VectorOccurrence,
     pub score: f32,
+    /// Generated question that won the match, or None for the original passage.
+    pub matched_question: Option<&'a str>,
+    pub(super) has_questions: bool,
 }
 
 /// Errors from storing, opening or searching an exact vector index.
@@ -72,10 +77,13 @@ pub enum VectorError {
 
 struct RowReference {
     row_index: usize,
+    questions: Option<Box<[String; 3]>>,
     occurrence: VectorOccurrence,
 }
 
-type WriteDocument<'a> = dyn FnMut(VectorDocument) -> Result<(), VectorError> + 'a;
+type Embedding = [f32; EMBEDDING_DIMENSIONS];
+type WriteDocument<'a> =
+    dyn FnMut(VectorOccurrence, Option<&[String; 3]>, &[Embedding]) -> Result<(), VectorError> + 'a;
 
 type Sources = BTreeMap<String, Vec<RowReference>>;
 
@@ -100,7 +108,11 @@ impl VectorIndex {
     ) -> Result<(), VectorError> {
         Self::create_snapshot(directory, |write| {
             for document in documents {
-                write(document)?;
+                write(
+                    document.occurrence,
+                    None,
+                    std::slice::from_ref(&document.embedding),
+                )?;
             }
             Ok(None)
         })
@@ -160,10 +172,19 @@ impl VectorIndex {
                 None
             }
         };
-        let mut statement = connection.prepare(
-            "SELECT tenant_id, source_id, relative_path, revision, start_byte, end_byte, vector_row
-             FROM occurrences ORDER BY vector_row",
+        let has_questions: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('occurrences') WHERE name='questions_json')",
+            [], |row| row.get(0),
         )?;
+        let column = if has_questions {
+            "questions_json"
+        } else {
+            "NULL"
+        };
+        let mut statement = connection.prepare(&format!(
+            "SELECT tenant_id, source_id, relative_path, revision, start_byte, end_byte, vector_row, {column}
+             FROM occurrences ORDER BY vector_row"
+        ))?;
         let mut rows = statement.query([])?;
         let mut file = BufReader::new(File::open(directory.join(VECTORS_FILE))?);
         let mut index = Self {
@@ -173,6 +194,7 @@ impl VectorIndex {
             tenants: BTreeMap::new(),
         };
 
+        let mut last_group = None;
         while let Some(row) = rows.next()? {
             let occurrence = VectorOccurrence {
                 tenant_id: row.get(0)?,
@@ -184,16 +206,31 @@ impl VectorIndex {
             };
             validate_occurrence(&occurrence)?;
             let row_index = read_offset(row, 6)?;
-            match row_index.cmp(
-                &index
+            let questions: Option<Box<[String; 3]>> = row
+                .get::<_, Option<String>>(7)?
+                .map(|raw| serde_json::from_str(&raw).map_err(|_| VectorError::InvalidRow))
+                .transpose()?;
+            if questions
+                .as_deref()
+                .is_some_and(|q| !crate::ingest::valid_questions(q))
+            {
+                return Err(VectorError::InvalidRow);
+            }
+            let count = if questions.is_some() { 4 } else { 1 };
+            if row_index
+                == index
                     .vectors
-                    .len(),
-            ) {
-                Ordering::Less => {}
-                Ordering::Equal => index
-                    .vectors
-                    .push(read_vector(&mut file)?),
-                Ordering::Greater => return Err(VectorError::InvalidRow),
+                    .len()
+            {
+                for _ in 0..count {
+                    index
+                        .vectors
+                        .push(read_vector(&mut file)?);
+                }
+                last_group = Some((row_index, questions.clone()));
+            } else if !matches!(&last_group, Some((start, previous)) if *start == row_index && previous == &questions)
+            {
+                return Err(VectorError::InvalidRow);
             }
 
             index
@@ -212,6 +249,7 @@ impl VectorIndex {
                 .or_default()
                 .push(RowReference {
                     row_index,
+                    questions,
                     occurrence,
                 });
         }
@@ -275,14 +313,34 @@ impl VectorIndex {
             }
 
             for reference in references {
-                let similarity: f64 = self.vectors[reference.row_index]
-                    .iter()
-                    .zip(query)
-                    .map(|(&value, &query_value)| f64::from(value) * f64::from(query_value))
-                    .sum();
+                let similarity = |row: usize| -> f64 {
+                    self.vectors[row]
+                        .iter()
+                        .zip(query)
+                        .map(|(&value, &query_value)| f64::from(value) * f64::from(query_value))
+                        .sum()
+                };
+                let mut score = similarity(reference.row_index);
+                let mut matched_question = None;
+                if let Some(questions) = &reference.questions {
+                    for (offset, question) in questions
+                        .iter()
+                        .enumerate()
+                    {
+                        let candidate = similarity(reference.row_index + offset + 1);
+                        if candidate > score {
+                            score = candidate;
+                            matched_question = Some(question.as_str());
+                        }
+                    }
+                }
                 let candidate = Ranked(VectorHit {
-                    score: (similarity as f32).clamp(-1.0, 1.0),
+                    score: (score as f32).clamp(-1.0, 1.0),
                     occurrence: &reference.occurrence,
+                    matched_question,
+                    has_questions: reference
+                        .questions
+                        .is_some(),
                 });
                 if best.len() < limit {
                     best.push(candidate);
@@ -322,13 +380,18 @@ fn write_snapshot<E: From<VectorError>>(
 
     let fingerprint = {
         let mut insert = transaction
-            .prepare("INSERT INTO occurrences VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")
+            .prepare("INSERT INTO occurrences VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")
             .map_err(VectorError::from)?;
         let mut row_index = 0;
-        produce(&mut |document| {
-            let occurrence = document.occurrence;
+        produce(&mut |occurrence, questions, embeddings| {
+            if embeddings.len() != if questions.is_some() { 4 } else { 1 } {
+                return Err(VectorError::InvalidRow);
+            }
+            let questions_json = questions
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|_| VectorError::InvalidRow)?;
             validate_occurrence(&occurrence)?;
-            validate_vector(&document.embedding)?;
             insert.execute(params![
                 occurrence.tenant_id,
                 occurrence.source_id,
@@ -337,11 +400,15 @@ fn write_snapshot<E: From<VectorError>>(
                 sqlite_offset(occurrence.start_byte)?,
                 sqlite_offset(occurrence.end_byte)?,
                 sqlite_offset(row_index)?,
+                questions_json,
             ])?;
-            for value in document.embedding {
-                file.write_all(&value.to_le_bytes())?;
+            for embedding in embeddings {
+                validate_vector(embedding)?;
+                for value in embedding {
+                    file.write_all(&value.to_le_bytes())?;
+                }
+                row_index += 1;
             }
-            row_index += 1;
             Ok(())
         })?
     };

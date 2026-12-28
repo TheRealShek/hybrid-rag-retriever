@@ -1,17 +1,18 @@
 use std::num::NonZeroUsize;
 use std::path::Path;
 
-use super::embedding::MODEL_BLAKE3;
+use rusqlite::{OptionalExtension, params};
+
+use super::embedding::{MODEL_BLAKE3, QUERY_INSTRUCTION, TOKENIZER_BLAKE3, WEIGHTS_BLAKE3};
 use super::{
-    BgePassageEncoder, EmbeddingError, VectorDocument, VectorError, VectorIndex, VectorOccurrence,
-    WriteDocument,
+    EmbeddingError, QwenPassageEncoder, VectorError, VectorIndex, VectorOccurrence, WriteDocument,
 };
 use crate::{
-    DEFAULT_TOKENIZER_BLAKE3, corpus,
+    corpus,
     ingest::{CachedDocScaffolding, assemble_index_text},
 };
 
-const BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+const BATCH_SIZE: NonZeroUsize = NonZeroUsize::new(8).unwrap();
 
 /// Errors from building a vector snapshot from an ingested corpus.
 #[derive(Debug, thiserror::Error)]
@@ -45,7 +46,7 @@ impl VectorIndex {
     pub fn build_from_sqlite(
         data_dir: &Path,
         directory: &Path,
-        encoder: &mut BgePassageEncoder,
+        encoder: &mut QwenPassageEncoder,
     ) -> Result<(), VectorBuildError> {
         Self::build_from_sqlite_with_batch_size(data_dir, directory, encoder, BATCH_SIZE)
     }
@@ -58,7 +59,7 @@ impl VectorIndex {
     pub fn build_from_sqlite_with_batch_size(
         data_dir: &Path,
         directory: &Path,
-        encoder: &mut BgePassageEncoder,
+        encoder: &mut QwenPassageEncoder,
         batch_size: NonZeroUsize,
     ) -> Result<(), VectorBuildError> {
         let batch_size = batch_size.get();
@@ -66,22 +67,49 @@ impl VectorIndex {
             let mut connection = corpus::open_for_read(data_dir)?;
             let transaction = connection.transaction()?;
             let fingerprint = Self::fingerprint_corpus(&transaction)?;
-            let mut batch = Vec::with_capacity(batch_size);
+            let window_size = batch_size
+                .saturating_mul(16)
+                .min(1024);
+            let mut batch = Vec::with_capacity(window_size);
             let mut scaffolding_cache = CachedDocScaffolding::default();
+
+            let has_questions: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chunk_questions')",
+                [], |row| row.get(0),
+            )?;
+            let mut lookup = has_questions.then(|| transaction.prepare(
+                "SELECT beginner, technical, practical FROM chunk_questions
+                 WHERE tenant_id=?1 AND source_id=?2 AND relative_path=?3 AND revision=?4 AND chunk_index=?5"
+            )).transpose()?;
 
             corpus::visit_chunks(&transaction, |chunk| {
                 let location = chunk.location;
+                let questions = match &mut lookup {
+                    Some(statement) => statement
+                        .query_row(
+                            params![
+                                location.tenant_id,
+                                location.source_id,
+                                location.relative_path,
+                                location.revision,
+                                chunk.chunk_index as i64
+                            ],
+                            |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]),
+                        )
+                        .optional()?,
+                    None => None,
+                };
                 let canonical_body =
                     scaffolding_cache.canonical_body(&location, chunk.original, chunk.text);
                 let text = assemble_index_text(
-                    &chunk.context_prefix,
+                    vector_prefix(&chunk.context_prefix, questions.is_some()),
                     chunk
                         .code_language
                         .as_deref(),
                     &canonical_body,
                 );
-                batch.push((
-                    VectorOccurrence {
+                batch.push(PendingPassage {
+                    occurrence: VectorOccurrence {
                         tenant_id: location
                             .tenant_id
                             .to_owned(),
@@ -96,37 +124,95 @@ impl VectorIndex {
                         end_byte: location.end_byte,
                     },
                     text,
-                ));
-                if batch.len() == batch_size {
-                    write_batch(encoder, &mut batch, write)?;
+                    questions,
+                });
+                if batch.len() == window_size {
+                    write_window(encoder, &mut batch, batch_size, write)?;
                 }
                 Ok::<_, VectorBuildError>(())
             })?;
 
-            write_batch(encoder, &mut batch, write)?;
+            write_window(encoder, &mut batch, batch_size, write)?;
             Ok(Some(fingerprint))
         })
     }
 }
 
-fn write_batch(
-    encoder: &mut BgePassageEncoder,
-    batch: &mut Vec<(VectorOccurrence, String)>,
+fn vector_prefix(prefix: &str, has_questions: bool) -> &str {
+    if has_questions {
+        prefix
+            .split_once('\n')
+            .map_or("", |(_, headings)| headings)
+    } else {
+        prefix
+    }
+}
+
+struct PendingPassage {
+    occurrence: VectorOccurrence,
+    text: String,
+    questions: Option<[String; 3]>,
+}
+
+/// Batch similar lengths together, then restore contiguous passage/question groups on disk.
+fn write_window(
+    encoder: &mut QwenPassageEncoder,
+    window: &mut Vec<PendingPassage>,
+    batch_size: usize,
     write: &mut WriteDocument<'_>,
 ) -> Result<(), VectorBuildError> {
-    let passages: Vec<_> = batch
-        .iter()
-        .map(|(_, text)| text.as_str())
-        .collect();
-    let embeddings = encoder.embed_passages(&passages)?;
-    for ((occurrence, _), embedding) in batch
-        .drain(..)
-        .zip(embeddings)
-    {
-        write(VectorDocument {
-            occurrence,
-            embedding,
-        })?;
+    let mut inputs = Vec::new();
+    for passage in window.iter() {
+        inputs.push(
+            passage
+                .text
+                .as_str(),
+        );
+        if let Some(questions) = &passage.questions {
+            inputs.extend(
+                questions
+                    .iter()
+                    .map(String::as_str),
+            );
+        }
+    }
+
+    let mut order: Vec<_> = (0..inputs.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(inputs[i].len()));
+    let mut embeddings = vec![[0.0; super::EMBEDDING_DIMENSIONS]; inputs.len()];
+    for indices in order.chunks(batch_size) {
+        let texts: Vec<_> = indices
+            .iter()
+            .map(|&i| inputs[i])
+            .collect();
+        for (&index, vector) in indices
+            .iter()
+            .zip(encoder.embed_passages(&texts)?)
+        {
+            embeddings[index] = vector;
+        }
+    }
+
+    // Restore the occurrence order before writing each contiguous group.
+    let mut remaining = embeddings.as_slice();
+    for passage in window.drain(..) {
+        let count = if passage
+            .questions
+            .is_some()
+        {
+            4
+        } else {
+            1
+        };
+        let (group, rest) = remaining.split_at(count);
+        write(
+            passage.occurrence,
+            passage
+                .questions
+                .as_ref(),
+            group,
+        )?;
+        remaining = rest;
     }
     Ok(())
 }
@@ -211,10 +297,11 @@ impl VectorIndex {
         )?;
         Ok(details
             .into_iter()
-            .map(|detail| VectorPassageDetail {
+            .zip(hits)
+            .map(|(detail, hit)| VectorPassageDetail {
                 text: detail.text,
                 heading_path_json: detail.heading_path_json,
-                context_prefix: detail.context_prefix,
+                context_prefix: vector_prefix(&detail.context_prefix, hit.has_questions).to_owned(),
                 code_language: detail.code_language,
                 token_count: detail.token_count,
             })
@@ -241,9 +328,11 @@ impl VectorIndex {
         let corpus = corpus::vector_fingerprint(connection)?;
         let mut hasher = blake3::Hasher::new();
         for part in [
-            "hrr-vector-v2",
+            "hrr-vector-v3",
             MODEL_BLAKE3,
-            DEFAULT_TOKENIZER_BLAKE3,
+            WEIGHTS_BLAKE3,
+            TOKENIZER_BLAKE3,
+            QUERY_INSTRUCTION,
             &corpus,
         ] {
             hasher.update(part.as_bytes());
@@ -252,5 +341,23 @@ impl VectorIndex {
             .finalize()
             .to_hex()
             .to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vector_prefix;
+
+    #[test]
+    fn only_question_enriched_vectors_drop_the_label() {
+        assert_eq!(
+            vector_prefix("label\nBook > Chapter", true),
+            "Book > Chapter"
+        );
+        assert_eq!(vector_prefix("label", true), "");
+        assert_eq!(
+            vector_prefix("label\nBook > Chapter", false),
+            "label\nBook > Chapter"
+        );
     }
 }

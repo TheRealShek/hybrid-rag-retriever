@@ -139,6 +139,70 @@ fn cached_context_updates_index_inputs_without_changing_source_bytes() {
     assert!(prefix.starts_with("secondlabel "));
     assert!(tokens <= 512);
 
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&labels).unwrap()).unwrap();
+    let ingest_record = |row: &serde_json::Value| {
+        fs::write(&labels, row.to_string()).unwrap();
+        ingest()
+    };
+    let hashes = || {
+        db.query_row(
+            "SELECT keyword_input_hash, vector_input_hash FROM chunks",
+            [],
+            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        )
+        .unwrap()
+    };
+    let labeled = hashes();
+    record["questions"] =
+        serde_json::json!(["What is quasar?", "How is it used?", "Why choose it?"]);
+    assert!(
+        ingest_record(&record)
+            .status
+            .success()
+    );
+    let with_questions = hashes();
+    assert_eq!(labeled.0, with_questions.0);
+    assert_ne!(labeled.1, with_questions.1);
+    assert_eq!(search("quasar")["results"], serde_json::json!([]));
+
+    record["label"] = "replacementlabel".into();
+    assert!(
+        ingest_record(&record)
+            .status
+            .success()
+    );
+    let relabeled = hashes();
+    assert_ne!(relabeled.0, with_questions.0);
+    assert_eq!(relabeled.1, with_questions.1);
+    record["questions"][0] = "What is a nebula?".into();
+    assert!(
+        ingest_record(&record)
+            .status
+            .success()
+    );
+    assert_ne!(hashes().1, relabeled.1);
+    record["questions"][0] = "How is it used?".into();
+    assert!(
+        !ingest_record(&record)
+            .status
+            .success()
+    );
+
+    write_label(&long_label, "passage.txt");
+    assert!(
+        ingest()
+            .status
+            .success()
+    );
+    assert_eq!(hashes(), labeled);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM chunk_questions", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+
     write_label("incorrect", "Wrong heading");
     let failed = ingest();
     assert_eq!(
@@ -296,18 +360,14 @@ fn device_and_batch_size_flags_validate_before_loading_the_runtime() {
 
 #[cfg(feature = "embeddings")]
 #[test]
-#[ignore = "requires BGE, prepared Nemotron assets and ONNX Runtime CPU library"]
+#[ignore = "requires Qwen3, prepared Nemotron assets and ONNX Runtime CPU library"]
 fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     let fixture = temp_fixture("cli-vector");
     let data = fixture.join("data");
     let docs = fixture.join("docs");
     fs::create_dir(&docs).unwrap();
-    let passage = "Use a channel to send messages between tasks.";
-    fs::write(
-        docs.join("channels.md"),
-        format!("# Tokio channels\n\n{passage}\n"),
-    )
-    .unwrap();
+    let passage = "# Tokio channels\n\nUse a channel to send messages between tasks.";
+    fs::write(docs.join("channels.md"), format!("{passage}\n")).unwrap();
 
     fs::write(
         docs.join("runtime.txt"),
@@ -352,11 +412,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     checked(&ingest);
     let copies = fixture.join("copies");
     fs::create_dir(&copies).unwrap();
-    fs::write(
-        copies.join("copy.md"),
-        format!("# Tokio channels\n\n{passage}\n"),
-    )
-    .unwrap();
+    fs::write(copies.join("copy.md"), format!("{passage}\n")).unwrap();
     checked(&[
         "ingest",
         copies
@@ -471,7 +527,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
             );
             let text = String::from_utf8(output.stdout).unwrap();
             if tenant == "rust" {
-                assert!(text.contains("tokio / channels.md [18..63]"));
+                assert!(text.contains("tokio / channels.md [0..63]"));
                 assert!(text.contains(&format!("\n\n{passage}\n\n")));
                 assert!(text.contains("\n\n[2]"));
                 assert!(text.contains("\n\nTimings\n"));
@@ -531,7 +587,8 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
         1
     );
     let mut combined = hybrid.to_vec();
-    combined.extend(["--source", "copies", "--limit", "1", "--budget", "10"]);
+    let budget = first["token_count"].to_string();
+    combined.extend(["--source", "copies", "--limit", "1", "--budget", &budget]);
     let packed = checked(&combined);
     assert_eq!(packed["context"], passage);
     assert_eq!(packed["token_count"], first["token_count"]);
@@ -630,6 +687,14 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
     ];
     let report = checked(&eval);
     assert_eq!(report["vector"]["device"], "cpu");
+    assert_eq!(
+        report["vector"]["model"],
+        "onnx-community/Qwen3-Embedding-0.6B-ONNX"
+    );
+    assert_eq!(
+        report["vector"]["model_revision"],
+        "c25a394dd583836952667c12f008335071b3f43d"
+    );
     assert_eq!(report["modes"][0]["mode"], "bm25");
     assert_eq!(report["modes"][1]["mode"], "vector");
     assert_eq!(report["modes"][2]["mode"], "hybrid");
@@ -708,7 +773,7 @@ fn vector_cli_builds_searches_evaluates_and_rejects_a_stale_snapshot() {
 
     let mut oversized = question.clone();
     oversized["question"] = "channel "
-        .repeat(512)
+        .repeat(1024)
         .into();
     fs::write(&questions, format!("{oversized}\n")).unwrap();
     let invalid = run(&eval);

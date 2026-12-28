@@ -1,6 +1,6 @@
 # Retrieval Experiments (Phase 4)
 
-The current RRF default is evaluated in [Sweep 10](#sweep-10-rrf-weights-with-nemotron-reranking).
+The original BGE-small sweeps below predate the [Qwen3 comparison](#embedding-model-comparison). The RRF default is evaluated in [Sweep 10](#sweep-10-rrf-weights-with-nemotron-reranking).
 
 > **Sweep 8 baseline scores before reranking (`human_verified`, 150 questions):** `max_tokens=512`, `overlap=0`, heading context in both BM25 and vectors (`keyword_context=true`), `d=50`, `fusion=minmax`, `alpha=0.5`, `budget=2048` (`corpus_fingerprint=95d1aaaeafdb`, `questions_blake3=82cf9b5a2ad8`, CPU).
 > - **`dev` (105, `hybrid` raw):** R@5 **`0.7043`**, Hit@5 **`0.7527`**, MRR **`0.5568`**, nDCG@5 **`0.5813`** (0 lost / 0 gained packed)
@@ -351,3 +351,21 @@ Kept BM25 at `1.0` and lowered the vector weight in two `0.1` steps from `0.7` o
 | [1:0.5](../experiments/results/eval/20261227T0722Z-b136de3-reranked-rrf-bm25-v0p5.json) | 0.63605 | 0.62760 |
 
 The small drops before packing came from two questions whose first relevant passages were already below rank five. The development results give no reason to lower the vector weight further.
+
+## Embedding model comparison
+
+We kept the contextual passages and original queries fixed for 16 development paraphrases. Exact vector search used the same tenant and source filters, without BM25, rewrites or reranking.
+
+| Encoder | Hit@5 | Hit@50 | MRR@50 |
+|---|---:|---:|---:|
+| BGE-small | 5/16 | 10/16 | 0.1208 |
+| BGE-base | 7/16 | 9/16 | 0.2650 |
+| Qwen3-Embedding-0.6B | 8/16 | 11/16 | 0.2816 |
+
+Qwen3 retained all ten top-50 hits and recovered one more. The comparison used the earlier snapshot before HTML scaffolding removal, with PyTorch BF16 for Qwen3. Its 140 seconds on an RTX 3060 Laptop GPU covered encoding 6,635 distinct passages and 16 queries. This was a bulk benchmark. The production encoder uses FP16 ONNX and indexes every occurrence.
+
+### Qwen3 production check
+
+The Rust FP16 ONNX build indexed 8,266 occurrences from 463 documents with cached labels and scaffolding removal. On the same 16 development paraphrases it scored 8/16 Hit@5, 11/16 Hit@50 and 0.2712 MRR@50. Warm vector retrieval took 9.43 ms at p50 and 10.12 ms at p95 in this small run, excluding model and index startup.
+
+The RTX 3060 Laptop build used mixed CUDA and CPU execution. A batch of 16 triggered a memory retry. The default of 8 completed in 161 seconds without a retry. Matching all rows by source location across the two builds gave a minimum cosine agreement of 0.99996.

@@ -30,15 +30,17 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Similarity gap** (`gap_from_top`) is the highest vector score for a query minus the current result's score. The first result and any ties have a gap of zero.
 
-**Search label** is a short generated phrase about a chunk’s topic and developer task. Contextual ingestion reads frozen labels. Vector encoding prepends the fitted label to the heading context and passage. BM25 indexes the fitted label in a separate field weighted at `0.25`.
+**Search label** is a short generated phrase about a chunk’s topic and developer task. Contextual ingestion reads frozen labels. Only legacy caches without questions prepend the label to the vector input. BM25 indexes the fitted label in a separate field weighted at `0.25`.
 
 **Index text** is the text a retrieval method uses to find a chunk. It can include context alongside the original passage.
+
+**Question vectors** represent three generated questions per passage. Each competes with the passage vector for a single result slot. The winning question appears in vector `--explain` as `matched_question`.
 
 **Embedding** is a numeric vector produced by a model from text. Vector search compares embeddings to rank passages by similarity.
 
 **Vector snapshot** stores embedding rows (`vectors.f32`) and their chunk locations (`vector-map.sqlite3`) for one read of the corpus. The locations let search results resolve to the original passages. Search and evaluation check the snapshot’s corpus and encoder fingerprint before scoring, regardless of whether embeddings ran on CPU or CUDA.
 
-**CLS pooling** uses the model output for the first special token (`[CLS]`) as the vector for the entire input.
+**Last-token pooling** uses the hidden state at the final end-of-sequence token (EOS) to represent the input. Qwen3 produces 1,024 values per passage or query.
 
 **L2 normalization** scales a vector to length one, so the dot product between two normalized vectors equals their cosine similarity.
 
@@ -46,7 +48,7 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Padding** fills unused token slots so passages of different lengths can share a batch. The attention mask tells the model which slots to ignore.
 
-**Retrieval instruction** is the text prefix BGE expects on queries so it can encode them for passage retrieval.
+**Retrieval instruction** is the text prefix Qwen3 uses on queries so it can encode them for passage retrieval.
 
 **Exact vector search** scores every eligible occurrence to find the highest-scoring vectors.
 

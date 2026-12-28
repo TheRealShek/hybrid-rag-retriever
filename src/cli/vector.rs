@@ -5,30 +5,29 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use anyhow::{Context, anyhow};
-use hrr::{BgePassageEncoder, DEFAULT_TOKENIZER_PATH, EmbeddingError, VectorIndex};
+use hrr::{EmbeddingError, QwenPassageEncoder, VectorIndex};
 
 use super::args::{DeviceChoice, VectorOptions};
 use super::{CliExit, validate_query};
 
-pub(super) fn encoder(device: Option<DeviceChoice>) -> Result<BgePassageEncoder, CliExit> {
-    let model = std::env::var_os("HRR_BGE_MODEL")
+pub(super) fn encoder(device: Option<DeviceChoice>) -> Result<QwenPassageEncoder, CliExit> {
+    let model = std::env::var_os("HRR_QWEN_MODEL")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
-            CliExit::invalid(anyhow!("set HRR_BGE_MODEL to the pinned BGE ONNX model"))
+            CliExit::invalid(anyhow!("set HRR_QWEN_MODEL to the pinned Qwen3 ONNX model"))
         })?;
-    let mut encoder = BgePassageEncoder::with_device(
+    let mut encoder = QwenPassageEncoder::with_device(
         Path::new(&model),
-        Path::new(DEFAULT_TOKENIZER_PATH),
         device
             .unwrap_or_default()
             .into(),
     )
-    .context("loading BGE encoder")?;
+    .context("loading Qwen3 encoder")?;
     warn_fallback(&mut encoder);
     Ok(encoder)
 }
 
-pub(super) fn warn_fallback(encoder: &mut BgePassageEncoder) {
+pub(super) fn warn_fallback(encoder: &mut QwenPassageEncoder) {
     if let Some(warning) = encoder.take_fallback_warning() {
         eprintln!("hrr: warning: {warning}");
     }
@@ -156,9 +155,9 @@ pub(super) fn open_snapshot(
 }
 
 pub(super) fn embed_query(
-    encoder: &mut BgePassageEncoder,
+    encoder: &mut QwenPassageEncoder,
     query: &str,
-) -> Result<[f32; 384], CliExit> {
+) -> Result<[f32; hrr::EMBEDDING_DIMENSIONS], CliExit> {
     let result = encoder.embed_query(query);
     warn_fallback(encoder);
     result.map_err(|error| {
@@ -260,6 +259,7 @@ fn write_explained_results(
                     "text": detail.text,
                     "explain": {
                         "similarity": hit.score,
+                        "matched_question": hit.matched_question,
                         "gap_from_top": gap_from_top,
                         "heading_path_json": detail.heading_path_json,
                         "context_prefix": detail.context_prefix,
@@ -313,6 +313,9 @@ fn write_explained_results(
             location.end_byte,
             hit.score,
         )?;
+        if let Some(question) = hit.matched_question {
+            writeln!(output, "    matched question: {question}")?;
+        }
         writeln!(output, "    headings: {}", detail.heading_path_json)?;
         writeln!(output, "    context: {context}")?;
         if let Some(language) = &detail.code_language {

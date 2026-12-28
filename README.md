@@ -1,8 +1,8 @@
 # Hybrid RAG retriever
 
-`hrr` is a Rust library and CLI for learning how production retrieval systems find and rank passages from technical docs. It compares BM25 keyword search, BGE exact vector search, and weighted hybrid retrieval with byte-accurate citations. Answer generation is out of scope.
+`hrr` is a Rust library and CLI for learning how production retrieval systems find and rank passages from technical docs. It compares BM25 keyword search, Qwen3-Embedding-0.6B exact vector search, and weighted hybrid retrieval with byte-accurate citations. Answer generation is out of scope.
 
-**Status:** Phases 1–4 are complete (ingestion, chunking, Tantivy BM25, BGE embeddings with CPU/CUDA support, weighted RRF and optional min-max convex hybrid search, Nemotron reranking of the top 20 hybrid candidates, token packing, and evaluation on 150 `human_verified` questions). Phases 5–6 (immutable generations, `hrr sync`, and `axum` serving) are planned.
+**Status:** Phases 1–4 are complete (ingestion, chunking, Tantivy BM25, Qwen3 embeddings with CPU/CUDA support, weighted RRF and optional min-max convex hybrid search, Nemotron reranking of the top 20 hybrid candidates, token packing, and evaluation on 150 `human_verified` questions). Phases 5–6 (immutable generations, `hrr sync`, and `axum` serving) are planned.
 
 ## Quickstart
 
@@ -13,7 +13,14 @@ cargo run --locked -- ingest ./docs --tenant demo --source project-docs
 cargo run --locked -- search "BM25" --tenant demo --source project-docs --explain
 ```
 
-Reproduce the keyword baseline on the bundled corpora:
+The default retrieval experiment uses the [Rust Book rebuild](docs/SPEC.md#contextual-ingestion). After rebuilding, inspect the winning question or passage with:
+
+```sh
+source "${XDG_DATA_HOME:-$HOME/.local/share}/hrr/env.sh"
+target/release/hrr --data-dir .hrr/rust-book search "How can I change a value through a read-only handle?" --tenant workspace-a --source rust-book --mode vector --device auto --explain
+```
+
+To reproduce the separate multi-corpus baseline:
 
 ```sh
 cargo run --locked -- ingest ./corpora/rust-lang-book --tenant workspace-a --source rust-book
@@ -30,13 +37,21 @@ BM25 gives offline search labels a separate field with weight `0.25`. For label 
 
 ## Vector and hybrid search
 
-Build with `--features embeddings`. Set:
+Build with `--features embeddings`. Run setup once with `uv`, `curl`, and ONNX Runtime installed. Source the environment in each new shell.
 
-- `HRR_BGE_MODEL`: path to the [pinned BGE-small-en-v1.5 ONNX export](https://huggingface.co/BAAI/bge-small-en-v1.5/blob/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/onnx/model.onnx)
+```sh
+scripts/setup-assets.sh
+source "${XDG_DATA_HOME:-$HOME/.local/share}/hrr/env.sh"
+```
+
+Setup exports both variables below.
+
+- `HRR_QWEN_MODEL`: path to the prepared [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) graph beside its tokenizer and FP16 weights
 - `ORT_DYLIB_PATH`: path to an ONNX Runtime shared library supporting API 24 (1.24)
 
 ```sh
-# Build a fresh vector snapshot under .hrr/vectors/ (pass --snapshot PATH after corpus changes)
+# Rebuild after changing models or corpus. Use a fresh --snapshot PATH if .hrr/vectors exists.
+# Pass that same --snapshot PATH to search and eval.
 cargo run --locked --features embeddings -- build-vectors
 
 # Vector search
@@ -63,7 +78,7 @@ cargo run --release --locked --features embeddings -- eval --config experiments/
 Pass `--device cuda` or `--device auto` with a CUDA-enabled ONNX Runtime shared library (see the [CUDA provider compatibility table](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#requirements)):
 
 ```sh
-cargo run --release --locked --features embeddings -- build-vectors --device cuda --batch-size 16 --snapshot .hrr/vectors-cuda
+cargo run --release --locked --features embeddings -- build-vectors --device cuda --batch-size 8 --snapshot .hrr/vectors-cuda
 ```
 
 `auto` falls back to CPU when CUDA is unavailable or exhausts memory at batch size 1. Exact vector scoring always runs on CPU, so CPU and CUDA share the same snapshot format.
@@ -74,7 +89,7 @@ cargo run --release --locked --features embeddings -- build-vectors --device cud
 # Unit/storage check (no ONNX required)
 cargo test --locked --test vector
 
-# PyTorch reference checks (requires HRR_BGE_MODEL and ORT_DYLIB_PATH)
+# PyTorch reference checks (requires HRR_QWEN_MODEL and ORT_DYLIB_PATH)
 cargo test --locked --features embeddings --test embedding cpu_embeddings_match_pytorch -- --ignored --nocapture
 cargo test --locked --features embeddings --test embedding cuda_embeddings_match_pytorch -- --ignored --nocapture
 cargo test --locked --features embeddings --test vector builds_vector_snapshot_from_ingested_chunks -- --ignored

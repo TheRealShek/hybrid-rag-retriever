@@ -3,7 +3,7 @@ use super::{
     aggregate_mode_report, evaluate_modes, evaluate_questions,
 };
 use crate::search::{
-    BgePassageEncoder, EmbeddingError, VectorCorpusError, VectorError, VectorIndex,
+    EmbeddingError, QwenPassageEncoder, VectorCorpusError, VectorError, VectorIndex,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -63,7 +63,7 @@ pub struct VectorEvalMetadata {
 pub fn run_eval_with_vectors(
     config: &EvalConfig,
     snapshot: &Path,
-    encoder: &mut BgePassageEncoder,
+    encoder: &mut QwenPassageEncoder,
 ) -> Result<VectorEvalReport, VectorEvalError> {
     if !config
         .modes
@@ -88,8 +88,8 @@ pub fn run_eval_with_vectors(
 impl VectorEvalMetadata {
     pub(super) fn new(snapshot_fingerprint: String, device: &'static str) -> Self {
         Self {
-            model: crate::TOKENIZER_ID,
-            model_revision: crate::TOKENIZER_REVISION,
+            model: "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+            model_revision: "c25a394dd583836952667c12f008335071b3f43d",
             device,
             snapshot_fingerprint,
         }
@@ -116,7 +116,7 @@ pub(super) fn evaluate_vector_questions(
     config: &EvalConfig,
     dataset: &EvalDataset,
     index: &VectorIndex,
-    encoder: &mut BgePassageEncoder,
+    encoder: &mut QwenPassageEncoder,
 ) -> Result<ModeReport, VectorEvalError> {
     // Time query embedding and ranking together, excluding index startup and scoring.
     let mut per_question = evaluate_questions(dataset, config.result_limit, |question| {
@@ -151,7 +151,7 @@ pub(super) fn evaluate_preembedded_vector_questions(
     config: &EvalConfig,
     dataset: &EvalDataset,
     index: &VectorIndex,
-    embedded: &[([f32; 384], Duration)],
+    embedded: &[([f32; crate::EMBEDDING_DIMENSIONS], Duration)],
 ) -> Result<ModeReport, VectorEvalError> {
     let mut index_iter = embedded.iter();
     let mut per_question = evaluate_questions(dataset, config.result_limit, |question| {
@@ -179,7 +179,7 @@ pub(super) fn evaluate_preembedded_vector_questions(
 fn search_vector_candidates(
     index: &VectorIndex,
     question: &EvalQuestion,
-    query: &[f32; 384],
+    query: &[f32; crate::EMBEDDING_DIMENSIONS],
     candidate_limit: usize,
 ) -> Result<Vec<RankedSpan>, VectorEvalError> {
     let sources: Vec<_> = question
