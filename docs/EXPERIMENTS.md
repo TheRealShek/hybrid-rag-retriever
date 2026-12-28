@@ -394,3 +394,52 @@ The operational RefCell example (dev-15) and the implementation-block summary (d
 At RRF depth 20, the first five results still miss the operative RefCell paragraph (dev-15), the field-init shorthand syntax in prose (dev-18), the vector type-inference example (dev-67), and the full Option handling example (dev-70). The concurrency question (dev-69) has thread-safety evidence but lacks the required thread creation and garbage-collection passages. The dev-67 label interprets the prompt as asking about a container value’s inferred type. A function returning that container still needs a declared return type.
 
 Two remaining label misses need care when interpreting the aggregate. Dev-16 retrieves a general explanation of reference validity while missing the labeled dangling-reference passage. Dev-78 retrieves the chapter overview while missing the labeled passage on what a package contains.
+
+## 6-lane multi-view oracle and multi-query Nemotron reranking
+
+Stopped dev-set tuning after running two `embeddings`-gated prototypes ([multiview_rerank.rs](../examples/multiview_rerank.rs) and [multiview_mq_rerank.rs](../examples/multiview_mq_rerank.rs)) against the 37 `workspace-a` / `rust-book` development questions (`paraphrase=10`, `multi_subquery=23`, `alpha=0.6`, `bs=1` from PR #3, `budget=1024`, `device=cuda+cpu`, `oom_retries=0`), scored with strict `hrr::score_question` and cached 6-lane rankings (`bm25_orig`, `vec_orig`, `bm25_v1`, `vec_v1`, `bm25_v2`, `vec_v2`). Core `src/`, CLI, and library APIs were left unchanged.
+
+### Single-query candidate selection (all 9 arms on identical Nemotron logits)
+
+Because `batch_size = 1` makes each `(question, passage)` logit independent of the shortlist, the deduplicated union (`3,837` pairs) was scored once and replayed across all selectors.
+
+| Arm | AvgN | PoolR | Raw R@5 / H@5 / MRR | Pack R@5 / H@5 / MRR | Para Pool / Pack | p50 / p95 ms | vs `orig_30` (Pack / Raw) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `orig_30` | 30.0 | 77.0% | 71.6% / 75.7% / 0.648 | 71.6% / 75.7% / 0.644 | 65.0% / 55.0% | 1331.5 / 1567.4 | baseline |
+| `union_d40` | 103.4 | 83.8% | 71.6% / 75.7% / 0.607 | 68.9% / 73.0% / 0.596 | 90.0% / 45.0% | 4333.9 / 6852.1 | +0/-1/=36 / +0/-0/=37 |
+| `anchored_v1_30` | 30.0 | 76.1% | 72.5% / 78.4% / 0.647 | 71.6% / 75.7% / 0.641 | 61.7% / 55.0% | 1353.7 / 1546.9 | +0/-0/=37 / +1/-0/=36 |
+| `anchored_v1_12_30` | 30.0 | 76.1% | 72.5% / 78.4% / 0.647 | 71.6% / 75.7% / 0.641 | 61.7% / 55.0% | 1315.3 / 1558.6 | +0/-0/=37 / +1/-0/=36 |
+| `rr_6lane_30` | 30.0 | 77.0% | 72.5% / 78.4% / 0.633 | 71.6% / 75.7% / 0.628 | 65.0% / 55.0% | 1335.2 / 1575.8 | +0/-0/=37 / +1/-0/=36 |
+| `rrf6_30` | 30.0 | 77.0% | 72.5% / 78.4% / 0.633 | 71.6% / 75.7% / 0.628 | 65.0% / 55.0% | 1303.6 / 1584.2 | +0/-0/=37 / +1/-0/=36 |
+| `rrf_family_30` | 30.0 | 75.7% | 69.8% / 75.7% / 0.609 | 68.9% / 73.0% / 0.601 | 65.0% / 45.0% | 1296.8 / 1579.4 | +0/-1/=36 / +1/-1/=35 |
+| `max_family_06_30` | 30.0 | 76.1% | 72.5% / 78.4% / 0.633 | 71.6% / 75.7% / 0.628 | 61.7% / 55.0% | 1333.5 / 1603.4 | +0/-0/=37 / +1/-0/=36 |
+| `max_family_04_30` | 30.0 | 73.4% | 68.9% / 73.0% / 0.605 | 68.9% / 73.0% / 0.601 | 51.7% / 45.0% | 1272.1 / 1526.7 | +0/-1/=36 / +0/-1/=36 |
+
+Even handing Nemotron the entire 6-lane union (`83.8%` pool / `90.0%` paraphrase pool) tied `orig_30` on raw Recall@5 (`71.6%`) and regressed packed Recall@5 (`68.9%`), MRR (`0.596`), and paraphrase packed Recall@5 (`45.0%`). In the 6 `union_d40` rank misses (`dev-15`, `dev-67`, `dev-69`, `dev-72`, `dev-78`, `dev-90`), a focused `v1` sub-query flipped the pairwise gold-minus-distractor logit gap from negative to positive on 5 of 6 (`dev-67`, `dev-69`, `dev-72`, `dev-78`, `dev-90`). Only `dev-15` stayed negative on all wordings. `dev-16` ranked `#5` raw and was dropped by the `1024`-token packing budget.
+
+### Multi-query Nemotron reranking (`k=10` RRF, `6,720` newly scored `v1` pairs, `oom_retries=0`)
+
+Reused cached `orig` logits (and exact `v1 == orig` queries such as `dev-16`, verifying identical order and packing). Primary aggregation was predeclared as `weighted_rrf` (`0.5 * orig_rrf + 0.5 * mean(v1_rrf)`) against `orig_30:orig_only` (bar: `>= +2.7 pp` packed Recall@5, MRR drop `<= 0.01`, no non-paraphrase regression).
+
+| Arm | AvgN | Raw/DedP | PoolR | Raw R@5 / H@5 / MRR | Pack R@5 / H@5 / MRR | Para Pool / Pack | NonPara Pack | p50 / p95 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `orig_30:orig_only` | 30.0 | 30.0 / 30.0 | 77.0% | 71.6% / 75.7% / 0.648 | 71.6% / 75.7% / 0.644 | 65.0% / 55.0% | 77.8% | 1331.5 / 1567.4 |
+| `orig_30:v1_only` | 30.0 | 48.6 / 48.6 | 77.0% | 73.9% / 78.4% / 0.566 | 73.0% / 75.7% / 0.559 | 65.0% / 55.0% | 79.6% | 2511.5 / 3111.3 |
+| `orig_30:max_logit` | 30.0 | 78.6 / 73.8 | 77.0% | 72.5% / 78.4% / 0.636 | 71.2% / 78.4% / 0.637 | 65.0% / 58.3% | 75.9% | 3822.2 / 4672.2 |
+| `orig_30:weighted_rrf` | 30.0 | 78.6 / 73.8 | 77.0% | 73.9% / 78.4% / 0.653 | 73.9% / 78.4% / 0.654 | 65.0% / 58.3% | 79.6% | 3822.2 / 4672.2 |
+| `orig_30:best_view_rrf` | 30.0 | 78.6 / 73.8 | 77.0% | 71.2% / 75.7% / 0.655 | 69.8% / 75.7% / 0.652 | 65.0% / 48.3% | 77.8% | 3822.2 / 4672.2 |
+| `rrf6_30:orig_only` | 30.0 | 30.0 / 30.0 | 77.0% | 72.5% / 78.4% / 0.633 | 71.6% / 75.7% / 0.628 | 65.0% / 55.0% | 77.8% | 1303.6 / 1584.2 |
+| `rrf6_30:weighted_rrf` | 30.0 | 78.6 / 73.8 | 77.0% | 73.4% / 78.4% / 0.638 | 71.6% / 75.7% / 0.632 | 65.0% / 55.0% | 77.8% | 3664.4 / 4717.0 |
+| `rrf6_30:best_view_rrf` | 30.0 | 78.6 / 73.8 | 77.0% | 69.4% / 73.0% / 0.640 | 66.2% / 70.3% / 0.624 | 65.0% / 35.0% | 77.8% | 3664.4 / 4717.0 |
+| `union_d40:orig_only` | 103.4 | 103.4 / 103.4 | 83.8% | 71.6% / 75.7% / 0.607 | 68.9% / 73.0% / 0.596 | 90.0% / 45.0% | 77.8% | 4333.9 / 6852.1 |
+| `union_d40:weighted_rrf` | 103.4 | 273.5 / 259.1 | 83.8% | 71.6% / 75.7% / 0.617 | 68.9% / 73.0% / 0.605 | 90.0% / 45.0% | 77.8% | 12245.5 / 20325.5 |
+| `union_d40:best_view_rrf` | 103.4 | 273.5 / 259.1 | 83.8% | 68.5% / 73.0% / 0.619 | 63.5% / 67.6% / 0.597 | 90.0% / 25.0% | 77.8% | 12245.5 / 20325.5 |
+| `orig_full:orig_only` | 79.8 | 79.8 / 79.8 | 77.0% | 71.6% / 75.7% / 0.627 | 68.9% / 73.0% / 0.617 | 65.0% / 45.0% | 77.8% | 3613.2 / 4342.2 |
+
+### Findings and decision
+
+1. **Verdict (strict):** `orig_30:weighted_rrf` improved packed Recall@5 by `+2.3 pp` (`+2` wins on `dev-69` and `dev-90`, `0` losses), MRR by `+0.010`, and non-paraphrase packed Recall@5 by `+1.9 pp`, landing `0.4 pp` shy of the `+2.7 pp` bar (`REJECT`). `rrf6_30:weighted_rrf` (`+0.0 pp`) and `union_d40:weighted_rrf` (`-2.7 pp`, lost `dev-16` in packing) also failed the bar.
+2. **Compute-matched takeaway:** spending ~74–80 pairs on multi-query reranking of 30 candidates (`orig_30:weighted_rrf`: `73.9%`, `0.654` MRR, `3.82 s` p50) beat widening the pool to `orig_full` (`68.9%`, `0.617` MRR, `3.61 s` p50) by **`+5.0 pp` packed Recall@5 and `+0.037` MRR**.
+3. **Consensus beat winner-take-all:** on the 23 multi-subquery questions, `weighted_rrf` beat `best_view_rrf` on every pool (`orig_30`: `71.0%` vs `64.5%`; `rrf6_30`: `67.4%` vs `58.7%`; `union_d40`: `67.4%` vs `58.7%`).
+4. **Open problems recorded:** `dev-15`, `dev-67`, and `dev-72` ev#0 were absent from all 30-candidate pools and still unrecovered in `union_d40`. Packing at `budget=1024` dropped already-retrieved raw top-5 hits on `dev-16` (`union_d40`), `dev-69` (`rrf6_30:weighted_rrf` raw `66.7%` -> packed `0.0%`), and `dev-78` (`best_view_rrf` raw `100.0%` -> packed `50.0%`). Timings above sum cached `batch_size = 1` per-pair latencies and exclude Ollama `v1` query planning.
+5. **Stopping point:** no further tuning on `n=37`. If revisited later, start with `1024`-token packing drops and validate frozen `orig_30:weighted_rrf` (with warmed end-to-end timing) on a held-out set before changing `src/`.
