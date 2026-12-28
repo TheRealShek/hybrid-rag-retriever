@@ -369,3 +369,28 @@ Qwen3 retained all ten top-50 hits and recovered one more. The comparison used t
 The Rust FP16 ONNX build indexed 8,266 occurrences from 463 documents with cached labels and scaffolding removal. On the same 16 development paraphrases it scored 8/16 Hit@5, 11/16 Hit@50 and 0.2712 MRR@50. Warm vector retrieval took 9.43 ms at p50 and 10.12 ms at p95 in this small run, excluding model and index startup.
 
 The RTX 3060 Laptop build used mixed CUDA and CPU execution. A batch of 16 triggered a memory retry. The default of 8 completed in 161 seconds without a retry. Matching all rows by source location across the two builds gave a minimum cosine agreement of 0.99996.
+
+## Rust Book development evidence audit
+
+The 37 `workspace-a` / `rust-book` development questions were checked against the source. The scoped run used the existing indexes, 50 candidates per retriever, five results, and a 1,024-token packing budget. Before and after reports had identical ordered candidates, scores, and packed alternate citations for all modes. RRF used equal weights and `k=60`. Min-max alpha is the BM25 weight. Depth is the Nemotron reranking depth.
+
+| Fusion | Depth | Alpha | Raw Recall@5 | Raw Hit@5 | Raw MRR | Raw nDCG@5 | Packed Recall@5 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| RRF | 1 | N/A | 0.6757 → 0.6712 | 0.7297 → 0.7297 | 0.6227 → 0.6099 | 0.6686 → 0.5985 | 0.6757 → 0.6712 |
+| RRF | 20 | N/A | 0.7568 → 0.8198 | 0.7838 → 0.8649 | 0.6845 → 0.7223 | 0.7414 → 0.7296 | 0.7297 → 0.8108 |
+| Min-max | 1 | 0.5 | 0.6757 → 0.7072 | 0.7297 → 0.7568 | 0.5821 → 0.5728 | 0.6421 → 0.5919 | 0.6757 → 0.6982 |
+| Min-max | 20 | 0.3 | 0.7973 → 0.8108 | 0.8378 → 0.8378 | 0.6985 → 0.6861 | 0.7665 → 0.6992 | 0.7973 → 0.8108 |
+| Min-max | 20 | 0.4 | 0.7703 → 0.8108 | 0.8108 → 0.8378 | 0.6875 → 0.7021 | 0.7476 → 0.7108 | 0.7703 → 0.8108 |
+| Min-max | 20 | 0.5 | 0.7703 → 0.8108 | 0.8108 → 0.8378 | 0.6859 → 0.7022 | 0.7462 → 0.7108 | 0.7703 → 0.8108 |
+| Min-max | 20 | 0.6 | 0.7838 → 0.8333 | 0.8108 → 0.8649 | 0.6872 → 0.7029 | 0.7561 → 0.7247 | 0.7838 → 0.8243 |
+| Min-max | 20 | 0.7 | 0.7568 → 0.8198 | 0.7838 → 0.8649 | 0.6800 → 0.7220 | 0.7414 → 0.7296 | 0.7568 → 0.8108 |
+| Min-max | 40 | 0.5 | 0.7703 → 0.8514 | 0.8108 → 0.8919 | 0.6886 → 0.7266 | 0.7448 → 0.7407 | 0.7432 → 0.8243 |
+| Min-max | 60 | 0.5 | 0.7703 → 0.8514 | 0.8108 → 0.8919 | 0.6878 → 0.7131 | 0.7448 → 0.7291 | 0.7432 → 0.8243 |
+
+With the original labels and only the scoring fix, RRF depth 20 changed raw Recall@5 from 0.7568 to 0.7838. Dev-09 was the only question whose metrics changed in that control. Hybrid citations at ranks 1 and 2 complete the span across a stripped listing tag. With the audited labels, the nDCG@5 denominator changed from 31 to 32 questions with a single-chunk ideal.
+
+The operational RefCell example (dev-15) and the implementation-block summary (dev-71) each satisfy their own question independently of the original passage. In dev-15, the paragraph at byte 10,545 introduces the strategy, while the later paragraph explains how to borrow mutably and change the value through an immutable receiver. For dev-72, finding the tail-expression rule alone leaves the parameter requirement uncovered.
+
+At RRF depth 20, the first five results still miss the operative RefCell paragraph (dev-15), the field-init shorthand syntax in prose (dev-18), the vector type-inference example (dev-67), and the full Option handling example (dev-70). The concurrency question (dev-69) has thread-safety evidence but lacks the required thread creation and garbage-collection passages. The dev-67 label interprets the prompt as asking about a container value’s inferred type. A function returning that container still needs a declared return type.
+
+Two remaining label misses need care when interpreting the aggregate. Dev-16 retrieves a general explanation of reference validity while missing the labeled dangling-reference passage. Dev-78 retrieves the chapter overview while missing the labeled passage on what a package contains.

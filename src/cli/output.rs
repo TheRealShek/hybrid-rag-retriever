@@ -79,7 +79,7 @@ pub(super) fn write_hybrid_eval_report(
     write_eval_mode(&mut output, &hybrid.packed, eval.result_limit)?;
     writeln!(
         output,
-        "  Evidence spans lost={} gained={}",
+        "  Evidence requirements lost={} gained={}",
         hybrid.lost_spans, hybrid.gained_spans
     )?;
     output.flush()

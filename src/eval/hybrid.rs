@@ -8,7 +8,7 @@ use super::vector::{VectorEvalMetadata, evaluate_preembedded_vector_questions, o
 use super::{
     EvalConfig, EvalDataset, EvalError, EvalQuestion, EvidenceDocs, ModeReport, RankedSpan,
     VectorEvalError, VectorEvalReport, aggregate_mode_report, count_duplicate_texts,
-    covered_ranges, evaluate_modes, is_source_allowed, is_span_covered_in_doc, lookup_doc,
+    covered_ranges, covers_any_span, evaluate_modes, evidence_groups, is_source_allowed,
     open_bm25_snapshot, score_with_citations_and_docs,
 };
 use crate::search::{
@@ -472,17 +472,13 @@ fn evidence_changes(
     let after = covered_ranges(after, aliases, &question.tenant, evidence_docs);
     let mut lost = 0;
     let mut gained = 0;
-    for span in &question.evidence {
-        if span.grade < 2 || !is_source_allowed(question, &span.source) {
-            continue;
-        }
-        let doc = lookup_doc(
-            evidence_docs,
-            &question.tenant,
-            &(&span.source, &span.path, &span.revision),
-        );
-        let was_covered = is_span_covered_in_doc(span, &before, doc);
-        let is_covered = is_span_covered_in_doc(span, &after, doc);
+    let eligible = question
+        .evidence
+        .iter()
+        .filter(|span| span.grade >= 2 && is_source_allowed(question, &span.source));
+    for group in evidence_groups(eligible) {
+        let was_covered = covers_any_span(&group, &before, &question.tenant, evidence_docs);
+        let is_covered = covers_any_span(&group, &after, &question.tenant, evidence_docs);
         lost += usize::from(was_covered && !is_covered);
         gained += usize::from(!was_covered && is_covered);
     }
@@ -515,8 +511,9 @@ mod tests {
             start_byte: 0,
             end_byte: 10,
             grade: 3,
+            group: None,
         };
-        let question = EvalQuestion {
+        let mut question = EvalQuestion {
             id: "q".into(),
             split: "dev".into(),
             category: "concept".into(),
@@ -538,6 +535,14 @@ mod tests {
         assert_eq!(
             evidence_changes(&question, &before, &after, &aliases, None),
             (1, 1)
+        );
+
+        for span in &mut question.evidence {
+            span.group = Some("answer".into());
+        }
+        assert_eq!(
+            evidence_changes(&question, &before, &after, &aliases, None),
+            (0, 0)
         );
     }
 

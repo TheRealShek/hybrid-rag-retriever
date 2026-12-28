@@ -230,15 +230,17 @@ Start with 50 manually verified questions covering identifiers, error codes, con
 
 Mark evidence spans in a specific document revision so the labels survive changes to chunk boundaries. Grade passages from 0 (irrelevant) through 1 (background), 2 (supporting evidence) and 3 (direct answer). Grades 2 and 3 count for Recall@5 and Hit@5. Use all four grades for nDCG@5.
 
-For each question, mark the smallest complete passages that support the answer. For Recall@5, Hit@5, and hybrid packing coverage diagnostics, combine the source ranges of the first five results within each document revision. Count each eligible span once when those ranges cover all visible bytes, bridging internal gaps only when the original UTF-8 text in the gap is entirely whitespace and allowing leading/trailing uncovered edges only when they consist solely of whitespace or parser-confirmed Markdown HTML scaffolding (keeping emitted citation ranges exact and leaving `nDCG@5` strictly single-chunk). Repeated results still take up ranking slots. For MRR, use the first rank at which the accumulated results complete an eligible span.
+For each question, mark the smallest complete passages that support the answer. Give interchangeable grade 2 or 3 spans the same optional `group` name within a question. Each group counts once when any member is covered. Ungrouped eligible spans count separately, including passages needed for different parts of an answer. The report's `eligible_spans`, `covered_spans`, `lost_spans`, and `gained_spans` fields count these evidence requirements.
 
-Suppose a question has two eligible spans. Ranks 1 and 3 together cover the first span, rank 4 repeats it and the second span is missing. That gives a hit, recall of 1/2 and reciprocal rank of 1/3.
+For Recall@5, Hit@5, and hybrid packing coverage, combine citation ranges from the first five results within each document revision. Coverage requires all visible bytes of a span. The evaluator bridges internal and edge gaps consisting solely of whitespace or Markdown HTML scaffolding recognized by the ingestion parser. Citations retain their exact byte ranges and repeated results consume ranking slots. MRR records the first rank whose accumulated citations complete any eligible span. nDCG@5 still grades individual chunks by exact containment.
+
+Suppose one required fact has two interchangeable spans and a second fact has one span. Ranks 1 and 3 together cover one alternative, rank 4 repeats it, and the second fact is missing. That gives a hit, recall of 1/2 and reciprocal rank of 1/3.
 
 Recompute coverage using only the text retained after deduplication and token budgeting. In the example, if the final context loses every copy of the second half of the first span, it contains no complete evidence. For questions with no answer in the workspace, return ranked matches and report them separately from answerable questions. Experiment with rejection thresholds later.
 
 | Measure | What we want to know |
 |---|---|
-| Recall@5 | What fraction of the known relevant evidence appears in the first five results? |
+| Recall@5 | What fraction of the evidence requirements appears in the first five results? |
 | Hit@5 | How often do the first five results cover at least one eligible span in full? |
 | MRR (evidence completion) | How early do results first complete an eligible span? |
 | nDCG@5 | Do the strongest results rank first when relevance is graded? |
@@ -255,7 +257,7 @@ For the first keyword-only milestone, mark unavailable modes explicitly and run 
 
 With the `embeddings` feature enabled, an evaluation that requests `vector` or `hybrid` opens a prebuilt vector snapshot, defaulting to `vectors/` under the data directory. It rejects a stale snapshot and limits candidate depth to 200 per method per question (default 50). The comparison shares one SQLite read for evidence, ideal grades, and both index fingerprints. JSON reports the model, device, and vector snapshot fingerprint alongside the existing query-set and corpus metadata. Vector retrieval latency includes query embedding and ranking.
 
-Hybrid evaluation records the fused list and scores it again after packing with the requested budget and fusion weights. Citations of the same retained text count at one rank. Across BM25, vector and hybrid evaluation, `duplicate_slots` counts repeated exact text in the raw top results, and hybrid tracks labeled spans lost or gained after packing. Alternate citations can earn coverage, but occupy no extra slots. The baseline uses the development split.
+Hybrid evaluation records the fused list and scores it again after packing with the requested budget and fusion weights. Citations of the same retained text count at one rank. Across BM25, vector and hybrid evaluation, `duplicate_slots` counts repeated exact text in the raw top results. Hybrid evaluation tracks evidence requirements lost or gained after packing. Alternate citations can earn coverage without taking an extra slot. The baseline uses the development split.
 
 Verify tenant isolation with competing high-ranking passages from another tenant. Search during updates and interrupt ingestion before publication. Check that every result belongs to one complete version and that recovery preserves the last successful version. Test unchanged runs, edits and deletions against the ingestion table above.
 

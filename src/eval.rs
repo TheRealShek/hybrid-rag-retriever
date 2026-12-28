@@ -245,6 +245,9 @@ pub struct EvidenceSpan {
     pub start_byte: usize,
     pub end_byte: usize,
     pub grade: u8,
+    /// Eligible spans with the same group name are interchangeable within a question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// One ranked result used for metric calculation and regression inspection.
@@ -508,6 +511,22 @@ fn validate_question(
                 span.grade
             )));
         }
+        if span
+            .group
+            .as_deref()
+            .is_some_and(|group| {
+                group
+                    .trim()
+                    .is_empty()
+                    || group.trim() != group
+                    || span.grade < 2
+            })
+        {
+            return Err(invalid(
+                "evidence group must be a nonblank, trimmed name on grade 2 or 3 evidence".into(),
+            ));
+        }
+
         let label_key = (
             span.source
                 .as_str(),
@@ -589,7 +608,8 @@ fn validate_evidence_against_sqlite(
                 span.revision
                     .clone(),
             );
-            if let Some(text) = documents.get(&key) {
+            if let Some(document) = documents.get(&key) {
+                let text = &document.text;
                 if span.end_byte > text.len()
                     || !text.is_char_boundary(span.start_byte)
                     || !text.is_char_boundary(span.end_byte)
@@ -643,7 +663,7 @@ fn validate_evidence_against_sqlite(
                     question.id, span.start_byte, span.end_byte, span.source, span.path
                 )));
             }
-            documents.insert(key, text);
+            documents.insert(key, EvidenceDocument::new(text, &span.path));
         }
     }
 
@@ -681,7 +701,91 @@ pub fn score_question(
     score_with_citations(question, candidates, &[], corpus_chunk_grades, result_limit)
 }
 
-pub(crate) type EvidenceDocs = HashMap<(String, String, String, String), String>;
+type EvidenceDocs = HashMap<(String, String, String, String), EvidenceDocument>;
+
+/// Original UTF-8 text with the ingestion parser's ordered scaffolding ranges.
+struct EvidenceDocument {
+    text: String,
+    scaffolding: Vec<std::ops::Range<usize>>,
+}
+
+impl EvidenceDocument {
+    fn new(text: String, path: &str) -> Self {
+        let scaffolding = if path
+            .to_ascii_lowercase()
+            .ends_with(".md")
+        {
+            let filename = Path::new(path)
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or(path);
+            crate::ingest::parse_document(&text, filename, crate::ingest::DocumentFormat::Markdown)
+                .html_scaffolding_spans
+        } else {
+            Vec::new()
+        };
+        Self { text, scaffolding }
+    }
+
+    fn is_invisible_gap(&self, start: usize, end: usize) -> bool {
+        start < end
+            && end
+                <= self
+                    .text
+                    .len()
+            && self
+                .text
+                .is_char_boundary(start)
+            && self
+                .text
+                .is_char_boundary(end)
+            && crate::ingest::is_covered_by_spans(&self.text, &(start..end), &self.scaffolding)
+    }
+}
+
+/// Group eligible alternatives once, leaving ungrouped spans as separate requirements.
+fn evidence_groups<'a>(
+    eligible: impl Iterator<Item = &'a EvidenceSpan>,
+) -> Vec<Vec<&'a EvidenceSpan>> {
+    let mut groups: Vec<Vec<&EvidenceSpan>> = Vec::new();
+    let mut named_groups = HashMap::new();
+    for span in eligible {
+        if let Some(name) = span
+            .group
+            .as_deref()
+        {
+            let index = *named_groups
+                .entry(name)
+                .or_insert_with(|| {
+                    let index = groups.len();
+                    groups.push(Vec::new());
+                    index
+                });
+            groups[index].push(span);
+        } else {
+            groups.push(vec![span]);
+        }
+    }
+    groups
+}
+
+fn covers_any_span(
+    spans: &[&EvidenceSpan],
+    ranges: &RangeMap<'_>,
+    tenant: &str,
+    evidence_docs: Option<&EvidenceDocs>,
+) -> bool {
+    spans
+        .iter()
+        .any(|span| {
+            let doc = lookup_doc(
+                evidence_docs,
+                tenant,
+                &(&span.source, &span.path, &span.revision),
+            );
+            is_span_covered_in_doc(span, ranges, doc)
+        })
+}
 
 fn score_with_citations(
     question: &EvalQuestion,
@@ -752,21 +856,19 @@ fn score_with_citations_and_docs(
 
     // Citations of the same passage contribute coverage at the same rank.
     let top_k_ranges = covered_ranges(top_k, alternate_citations, &question.tenant, evidence_docs);
-    let covered_spans = eligible
+    let groups = evidence_groups(
+        eligible
+            .iter()
+            .copied(),
+    );
+    let covered_spans = groups
         .iter()
-        .filter(|span| {
-            let doc = lookup_doc(
-                evidence_docs,
-                &question.tenant,
-                &(&span.source, &span.path, &span.revision),
-            );
-            is_span_covered_in_doc(span, &top_k_ranges, doc)
-        })
+        .filter(|group| covers_any_span(group, &top_k_ranges, &question.tenant, evidence_docs))
         .count();
-    let recall_at_k = if eligible.is_empty() {
+    let recall_at_k = if groups.is_empty() {
         0.0
     } else {
-        covered_spans as f64 / eligible.len() as f64
+        covered_spans as f64 / groups.len() as f64
     };
     let hit_at_k = if covered_spans > 0 { 1.0 } else { 0.0 };
 
@@ -808,7 +910,7 @@ fn score_with_citations_and_docs(
             .category
             .clone(),
         answerable: true,
-        eligible_spans: eligible.len(),
+        eligible_spans: groups.len(),
         covered_spans,
         recall_at_k: Some(recall_at_k),
         hit_at_k: Some(hit_at_k),
@@ -839,7 +941,7 @@ fn lookup_doc<'a>(
     evidence_docs: Option<&'a EvidenceDocs>,
     tenant: &str,
     key: &(&str, &str, &str),
-) -> Option<&'a str> {
+) -> Option<&'a EvidenceDocument> {
     let docs = evidence_docs?;
     docs.get(&(
         tenant.to_owned(),
@@ -850,23 +952,6 @@ fn lookup_doc<'a>(
         key.2
             .to_owned(),
     ))
-    .map(String::as_str)
-}
-
-fn is_whitespace_gap(doc: Option<&str>, prev_end: usize, next_start: usize) -> bool {
-    let Some(text) = doc else {
-        return false;
-    };
-    if prev_end >= next_start
-        || next_start > text.len()
-        || !text.is_char_boundary(prev_end)
-        || !text.is_char_boundary(next_start)
-    {
-        return false;
-    }
-    text[prev_end..next_start]
-        .chars()
-        .all(char::is_whitespace)
 }
 
 fn covered_ranges<'a>(
@@ -926,17 +1011,7 @@ fn compute_completion_mrr(
             merge_intervals(entry, doc);
         }
 
-        if eligible
-            .iter()
-            .any(|span| {
-                let doc = lookup_doc(
-                    evidence_docs,
-                    tenant,
-                    &(&span.source, &span.path, &span.revision),
-                );
-                is_span_covered_in_doc(span, &accumulated, doc)
-            })
-        {
+        if covers_any_span(eligible, &accumulated, tenant, evidence_docs) {
             return 1.0 / (index as f64 + 1.0);
         }
     }
@@ -944,9 +1019,8 @@ fn compute_completion_mrr(
     0.0
 }
 
-/// Merge overlapping, contiguous, or whitespace-only-separated byte ranges.
-/// Keeps non-whitespace gaps separate so missing prose never counts as covered.
-fn merge_intervals(ranges: &mut Vec<(usize, usize)>, doc: Option<&str>) {
+/// Merge overlapping or contiguous ranges and gaps containing only invisible bytes.
+fn merge_intervals(ranges: &mut Vec<(usize, usize)>, doc: Option<&EvidenceDocument>) {
     if ranges.len() <= 1 {
         return;
     }
@@ -955,7 +1029,9 @@ fn merge_intervals(ranges: &mut Vec<(usize, usize)>, doc: Option<&str>) {
     for read in 1..ranges.len() {
         let prev_end = ranges[write].1;
         let next_start = ranges[read].0;
-        if next_start <= prev_end || is_whitespace_gap(doc, prev_end, next_start) {
+        if next_start <= prev_end
+            || doc.is_some_and(|doc| doc.is_invisible_gap(prev_end, next_start))
+        {
             ranges[write].1 = prev_end.max(ranges[read].1);
         } else {
             write += 1;
@@ -965,34 +1041,11 @@ fn merge_intervals(ranges: &mut Vec<(usize, usize)>, doc: Option<&str>) {
     ranges.truncate(write + 1);
 }
 
-fn is_invisible_gap(doc: Option<&str>, path: &str, start: usize, end: usize) -> bool {
-    if is_whitespace_gap(doc, start, end) {
-        return true;
-    }
-    let Some(text) = doc else {
-        return false;
-    };
-    if start >= end
-        || end > text.len()
-        || !text.is_char_boundary(start)
-        || !text.is_char_boundary(end)
-        || !text[start..end].contains('<')
-        || !path
-            .to_ascii_lowercase()
-            .ends_with(".md")
-    {
-        return false;
-    }
-    let filename = std::path::Path::new(path)
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or(path);
-    let parsed =
-        crate::ingest::parse_document(text, filename, crate::ingest::DocumentFormat::Markdown);
-    crate::ingest::is_covered_by_spans(text, &(start..end), &parsed.html_scaffolding_spans)
-}
-
-fn is_span_covered_in_doc(span: &EvidenceSpan, merged: &RangeMap<'_>, doc: Option<&str>) -> bool {
+fn is_span_covered_in_doc(
+    span: &EvidenceSpan,
+    merged: &RangeMap<'_>,
+    doc: Option<&EvidenceDocument>,
+) -> bool {
     let key = (
         span.source
             .as_str(),
@@ -1009,9 +1062,10 @@ fn is_span_covered_in_doc(span: &EvidenceSpan, merged: &RangeMap<'_>, doc: Optio
         .any(|&(start, end)| {
             let covers_start = start <= span.start_byte
                 || (start < span.end_byte
-                    && is_invisible_gap(doc, &span.path, span.start_byte, start));
+                    && doc.is_some_and(|doc| doc.is_invisible_gap(span.start_byte, start)));
             let covers_end = end >= span.end_byte
-                || (end > span.start_byte && is_invisible_gap(doc, &span.path, end, span.end_byte));
+                || (end > span.start_byte
+                    && doc.is_some_and(|doc| doc.is_invisible_gap(end, span.end_byte)));
             start < span.end_byte && end > span.start_byte && covers_start && covers_end
         })
 }

@@ -58,7 +58,7 @@ A caller asks a question within one tenant and receives ranked passages with the
 
 **Relevant evidence** is source material that helps answer a particular question. A question may require evidence from several passages.
 
-**Evidence span** is a passage marked in a specific document revision for evaluating a question. Its location stays fixed when chunk boundaries change. Hybrid evaluation tracks which labeled spans are covered before and after packing.
+**Evidence span** is a passage marked in a specific document revision for evaluating a question. Its location stays fixed when chunk boundaries change. An **evidence requirement** is satisfied by covering an ungrouped span or any one span in a named group of interchangeable passages. Hybrid evaluation tracks which requirements are covered before and after packing.
 
 **Required fact** is one part of an answer in the [isolated evaluation](SPEC.md#isolated-cargo-evaluation). Any listed passage can supply it. One passage can supply several facts.
 

@@ -235,7 +235,7 @@ Hybrid search and eval require `--features embeddings`. Nemotron scores the quer
 
 ### 4.6 Evaluation harness (Phases 2–4)
 
-`hrr eval` hashes and parses `questions.jsonl` once, reads evidence spans, corpus fingerprints, and ideal DCG grades from one short SQLite snapshot, then runs the requested retrieval modes against pinned readers. Hybrid evaluation scores both the reranked list before packing and the deduplicated, budget-packed output to track spans lost or gained during packing.
+`hrr eval` hashes and parses `questions.jsonl` once, reads evidence documents, corpus fingerprints, and ideal DCG grades from one short SQLite snapshot, then runs the requested retrieval modes against pinned readers. Hybrid evaluation scores both the reranked list before packing and the deduplicated, budget-packed output to track evidence requirements lost or gained during packing. Each requirement is a single span or a group of interchangeable spans. Coverage combines same-revision citations across whitespace and parser-recognized Markdown scaffolding.
 
 ```mermaid
 flowchart LR

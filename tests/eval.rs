@@ -40,6 +40,7 @@ fn spec_worked_example_recall_hit_mrr_and_duplicates() {
                 start_byte: 0,
                 end_byte: 100,
                 grade: 3,
+                group: None,
             },
             EvidenceSpan {
                 source: "book".into(),
@@ -48,6 +49,7 @@ fn spec_worked_example_recall_hit_mrr_and_duplicates() {
                 start_byte: 0,
                 end_byte: 50,
                 grade: 2,
+                group: None,
             },
         ],
     };
@@ -108,6 +110,57 @@ fn spec_worked_example_recall_hit_mrr_and_duplicates() {
 }
 
 #[test]
+fn alternative_passages_count_once_and_leave_other_requirements_separate() {
+    let evidence = |path: &str, group: Option<&str>| EvidenceSpan {
+        source: "book".into(),
+        path: path.into(),
+        revision: rev(1),
+        start_byte: 0,
+        end_byte: 10,
+        grade: 3,
+        group: group.map(str::to_owned),
+    };
+    let question = EvalQuestion {
+        id: "alternatives".into(),
+        split: "dev".into(),
+        category: "multi_passage".into(),
+        origin: "manual".into(),
+        tenant: "project".into(),
+        sources: None,
+        question: "Two facts with two ways to find the first?".into(),
+        answerable: true,
+        evidence: vec![
+            evidence("first.md", Some("first")),
+            evidence("alternate.md", Some("first")),
+            evidence("second.md", None),
+        ],
+    };
+    let hit = |path: &str| RankedSpan {
+        source: "book".into(),
+        path: path.into(),
+        revision: rev(1),
+        start_byte: 0,
+        end_byte: 10,
+        score: 1.0,
+    };
+    let candidates = [hit("alternate.md"), hit("first.md"), hit("second.md")];
+
+    for limit in [1, 2] {
+        let score = score_question(&question, &candidates, &[3, 3, 3], limit);
+        assert_eq!(score.eligible_spans, 2);
+        assert_eq!(score.covered_spans, 1);
+        assert_eq!(score.recall_at_k, Some(0.5));
+        assert_eq!(score.hit_at_k, Some(1.0));
+        assert_eq!(score.mrr, Some(1.0));
+        assert_eq!(score.ndcg_at_k, Some(1.0));
+    }
+    assert_eq!(
+        score_question(&question, &candidates, &[3, 3, 3], 3).recall_at_k,
+        Some(1.0)
+    );
+}
+
+#[test]
 fn hand_calculated_ndcg_and_zero_ideal_exclusion() {
     let r = rev(0xbb);
     let question = EvalQuestion {
@@ -127,6 +180,7 @@ fn hand_calculated_ndcg_and_zero_ideal_exclusion() {
                 start_byte: 0,
                 end_byte: 20,
                 grade: 3,
+                group: None,
             },
             EvidenceSpan {
                 source: "book".into(),
@@ -135,6 +189,7 @@ fn hand_calculated_ndcg_and_zero_ideal_exclusion() {
                 start_byte: 0,
                 end_byte: 20,
                 grade: 1,
+                group: None,
             },
         ],
     };
@@ -323,6 +378,7 @@ fn out_of_scope_evidence_is_excluded_from_recall_hit_and_mrr() {
                 start_byte: 0,
                 end_byte: 20,
                 grade: 3,
+                group: None,
             },
             EvidenceSpan {
                 source: "reference".into(),
@@ -331,6 +387,7 @@ fn out_of_scope_evidence_is_excluded_from_recall_hit_and_mrr() {
                 start_byte: 0,
                 end_byte: 20,
                 grade: 3,
+                group: None,
             },
         ],
     };
@@ -604,7 +661,13 @@ fn bm25_eval_counts_repeated_exact_text_across_sources_as_duplicate_slots() {
 }
 
 #[test]
-fn whitespace_only_gap_bridges_coverage_while_ndcg_stays_strict() {
+fn whitespace_and_stripped_listing_gaps_bridge_coverage_while_ndcg_stays_strict() {
+    for (before_first, after_first) in [("", ""), ("<Listing>\n\n", "\n\n</Listing>")] {
+        check_evidence_gap(before_first, after_first);
+    }
+}
+
+fn check_evidence_gap(before_first: &str, after_first: &str) {
     use hrr::{
         Chunker, DEFAULT_TOKENIZER_BLAKE3, DEFAULT_TOKENIZER_PATH, KeywordIndex,
         ingest_with_chunker,
@@ -619,10 +682,10 @@ fn whitespace_only_gap_bridges_coverage_while_ndcg_stays_strict() {
     let p1 = "alpha bravo charlie delta echo foxtrot golf hotel india juliet.";
     let p2 = "kilo lima mike november oscar papa quebec romeo sierra tango.";
     let p3 = "uniform victor whiskey xray yankee zulu november oscar papa.";
-    let body = format!("# GapTest\n\n{p1}\n\n{p2}\n\n{p3}\n");
+    let body = format!("# GapTest\n\n{before_first}{p1}{after_first}\n\n{p2}\n\n{p3}\n");
     fs::write(docs.join("gap.md"), &body).unwrap();
 
-    // Force each paragraph into its own chunk so `\n\n` sits between adjacent chunk ranges.
+    // Force each paragraph into its own chunk to leave a gap between their citations.
     let chunker = Chunker::from_pinned_file(
         Path::new(DEFAULT_TOKENIZER_PATH),
         DEFAULT_TOKENIZER_BLAKE3,
@@ -713,8 +776,7 @@ fn whitespace_only_gap_bridges_coverage_while_ndcg_stays_strict() {
         .find(|item| item.id == "non-ws-gap")
         .unwrap();
 
-    // Adjacent chunks separated only by `\n\n` complete the span for R@k/H@k/MRR,
-    // keep emitted chunk ranges exact, and leave nDCG@k strictly single-chunk (excluded).
+    // Invisible gaps preserve exact citation ranges and strict single-chunk nDCG.
     assert_eq!(bridged.covered_spans, 1);
     assert_eq!(bridged.recall_at_k, Some(1.0));
     assert_eq!(bridged.hit_at_k, Some(1.0));
