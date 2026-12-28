@@ -24,6 +24,7 @@ pub struct Nemotron {
     placement: Placement,
     depth: usize,
     batch_size: usize,
+    oom_retries: usize,
     fallback: Option<PathBuf>,
     warning: Option<String>,
 }
@@ -79,7 +80,8 @@ impl Nemotron {
             session,
             placement,
             depth: 20,
-            batch_size: 2,
+            batch_size: 1,
+            oom_retries: 0,
             fallback: (device == EmbeddingDevice::Auto && !matches!(placement, Placement::Cpu))
                 .then(|| root.to_owned()),
             warning,
@@ -98,6 +100,14 @@ impl Nemotron {
     pub fn device(&self) -> &'static str {
         self.placement
             .name()
+    }
+
+    pub fn batch_size(&self) -> usize {
+        self.batch_size
+    }
+
+    pub fn oom_retries(&self) -> usize {
+        self.oom_retries
     }
 
     pub fn take_fallback_warning(&mut self) -> Option<String> {
@@ -149,6 +159,7 @@ impl Nemotron {
                 Err(EmbeddingError::Runtime(error))
                     if !matches!(self.placement, Placement::Cpu) && cuda_out_of_memory(&error) =>
                 {
+                    self.oom_retries += 1;
                     if self.batch_size > 1 {
                         self.batch_size /= 2;
                         continue;
